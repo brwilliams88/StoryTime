@@ -1,0 +1,2 @@
+Staging pointer. Change this file on main to republish the next branch at /next/.
+next = 8dbbedc (v1.4.0 candidate)
