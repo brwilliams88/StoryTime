@@ -849,8 +849,8 @@ function generateFakeStory(formData) {
 // story is still being written, so this is roughly the writing time.
 // Fallback guesses until the calibrator has 3 real samples.
 function fallbackGenSeconds(lengthKey) {
-  const map = { short: 40, regular: 50, long: 65, 'extra-long': 70 };
-  return map[lengthKey] || 50;
+  const map = { short: 50, regular: 60, long: 75, 'extra-long': 80 };
+  return map[lengthKey] || 60;
 }
 
 

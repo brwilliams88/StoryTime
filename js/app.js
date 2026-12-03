@@ -1513,7 +1513,7 @@ createApp({
       const N = (imageCount || 0) + 1;
       const F = [0];
       for (let i = 1; i <= N; i++) F.push(0.99 * (i / N));
-      this._genProgress = { F, k: 0, segT0: Date.now(), totalMs: Math.max(20, totalSecs || 0) * 1000 };
+      this._genProgress = { F, k: 0, t0: Date.now(), segT0: Date.now(), totalMs: Math.max(20, totalSecs || 0) * 1000 };
       this.loadingPct = 0;
     },
     _progressMilestone() {
@@ -1529,12 +1529,15 @@ createApp({
       const g = this._genProgress;
       if (!g) return null;
       if (g.k >= g.F.length - 1) return 100;
-      const floor = g.F[g.k], ceil = g.F[g.k + 1];
-      const segMs = Math.max(1500, (ceil - floor) * g.totalMs);
-      const u = (Date.now() - g.segT0) / segMs;
-      // near-linear while on schedule, then asymptote below the ceiling
-      const eased = u < 1 ? u * (1 - 0.18 * u) : 0.82 + 0.16 * (1 - Math.exp(-(u - 1) * 1.2));
-      const pct = (floor + (ceil - floor) * Math.min(0.985, eased)) * 100;
+      // The arc follows the measured CLOCK (v1.4.0): near-linear to ~88% at
+      // the expected finish, then creeping toward 97% if the book runs late.
+      // Milestones (story written, each picture drawn) can only pull it
+      // FORWARD. The old segment-by-segment arc sat still for most of the
+      // wait now that the first milestone lands late (the story is the slow
+      // part, and pictures finish in a burst around it).
+      const u = (Date.now() - g.t0) / g.totalMs;
+      const clock = u < 1 ? 0.88 * u : 0.88 + 0.09 * (1 - Math.exp(-(u - 1) * 1.5));
+      const pct = Math.max(g.F[g.k], clock) * 100;
       return Math.max(this.loadingPct || 0, Math.min(99, pct));   // monotonic
     },
 
