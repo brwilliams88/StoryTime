@@ -15,6 +15,10 @@
   <a href="https://github.com/brwilliams88/StoryTime/releases">Releases</a>
 </p>
 
+<p align="center">
+  <img src="docs/readme/reader-spread.jpg" width="820" alt="A page from a StoryTime book: a watercolor picture of a boy and a smiling yellow ball planning a snow fort, with the story text beside it">
+</p>
+
 ---
 
 ## What it is
@@ -22,6 +26,11 @@
 StoryTime is an installable web app for iPhone, iPad and laptop. You pick a few characters (your kids, their stuffies, a villain they invented), say what the story should be about, choose an art style, and about a minute later you are turning the pages of a picture book that did not exist before. Finished books live on a wooden bookshelf, sync across the family's devices, and can be shared with a link, printed as a staple-bound mini-book, or turned into coloring pages.
 
 It was built for bedtime: quick to start, calm to read, and different every night.
+
+<p align="center">
+  <img src="docs/readme/bookshelf.jpg" width="340" alt="A corner of the StoryTime library: a wooden bookshelf with a New Story book and a finished picture book"><br>
+  <sub>The library is a bookshelf. New Story is always the first book on it.</sub>
+</p>
 
 ## How a book gets made
 
@@ -40,6 +49,22 @@ flowchart LR
 2. **Drawing starts before the writing ends.** As soon as the art style and cover scene arrive, the real cover is drawn. A small copy of it becomes the visual anchor for every page, which is what keeps faces, outfits and palette consistent through the book.
 3. **Each page is briefed, then drawn.** A fast helper model turns the storyteller's brief into a full illustration prompt with a camera angle different from the page before. The prompt only describes the characters who are actually in that scene, so nobody wanders into pictures they do not belong in.
 4. **The book opens** when the story is complete and the cover and first pages are ready. The remaining pages, the quiz and the gallery thumbnails finish in the background.
+
+<table>
+  <tr>
+    <td width="38%"><img src="docs/readme/reader-cover.jpg" alt="The cover of the book on an iPad"></td>
+    <td width="38%"><img src="docs/readme/reader-night.jpg" alt="The same book with night reading turned on, dimmed and warm"></td>
+    <td width="12%"><img src="docs/readme/phone-cover.jpg" alt="The cover on a phone"></td>
+    <td width="12%"><img src="docs/readme/phone-page.jpg" alt="A story page on a phone, picture above and text below"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Every book opens on its cover</sub></td>
+    <td align="center"><sub>Night reading for a dark room</sub></td>
+    <td align="center" colspan="2"><sub>The same book on a phone</sub></td>
+  </tr>
+</table>
+
+<sub>The book shown is "Snowballs, All in a Row", written and drawn by the app in December 2026: about a minute to make, 38 cents.</sub>
 
 ## Features
 
