@@ -1770,6 +1770,10 @@ body:has(.app-main-reading) {
   text-align: justify;
   text-align-last: left;   /* don't stretch the final line */
 }
+/* v1.4.0: the storyteller writes short paragraphs (a new speaker = a new
+   paragraph). A half-line gap between them; the font auto-fit measures the
+   same gap (recomputeStoryFontSize). */
+.spread-text p + p { margin-top: 0.55em; }
 /* Reading setting: left-aligned story text (default is justified) */
 body.reading-align-left .spread-text p { text-align: left; }
 
@@ -3211,6 +3215,33 @@ body.reading-align-left .spread-text p { text-align: left; }
 }
 .reader-about svg { width: 22px; height: 22px; }
 .reader-ui-hide { opacity: 0; pointer-events: none; }   /* fully fades + not tappable; tap the page to reveal */
+
+/* Night reading (v1.4.0) — a moon chip beside the back button … */
+.reader-night {
+  --night-shift: 48px;
+  position: absolute; z-index: 30;
+  top: calc(env(safe-area-inset-top) + 8px);
+  left: calc(env(safe-area-inset-left) + 8px + var(--night-shift));
+  width: 40px; height: 40px; border-radius: 50%;
+  background: rgba(30,24,18,0.42); color: #fff; border: none; padding: 0; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+  transition: opacity 0.5s ease, background 0.2s ease, color 0.2s ease;
+}
+.reader-night svg { width: 19px; height: 19px; }
+.reader-night.on { background: rgba(233,185,73,0.92); color: #2a2440; }
+.reader-night.solo { --night-shift: 0px; }   /* shared links have no back button */
+.reader-night:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.reading-view:not(.portrait-mode) .reader-night { left: calc(env(safe-area-inset-left) + 2px + var(--night-shift)); }
+/* … and the veil itself: one warm, dim layer over the whole book. A plain
+   translucent layer (no blend modes or filters) so page turns stay smooth,
+   and it sits above the page-turn + cover layers so they dim with it. */
+.night-veil {
+  position: fixed; inset: 0; z-index: 9000; pointer-events: none;
+  background: rgba(46, 20, 0, 0.44);
+}
+@media print { .night-veil { display: none !important; } }
 /* landscape: tuck the back button further toward the left edge */
 .reading-view:not(.portrait-mode) .reader-back { left: calc(env(safe-area-inset-left) + 2px); }
 
@@ -3644,6 +3675,13 @@ body.ios-standalone .reader-back {
 }
 body.ios-standalone .reading-view:not(.portrait-mode) .reader-back {
   left: calc(env(safe-area-inset-left, 0px) - var(--rl) + 2px);
+}
+body.ios-standalone .reader-night {
+  top: calc(env(safe-area-inset-top, 0px) - var(--rt) + 8px);
+  left: calc(env(safe-area-inset-left, 0px) - var(--rl) + 8px + var(--night-shift));
+}
+body.ios-standalone .reading-view:not(.portrait-mode) .reader-night {
+  left: calc(env(safe-area-inset-left, 0px) - var(--rl) + 2px + var(--night-shift));
 }
 body.ios-standalone .reader-pagenum {
   top: calc(env(safe-area-inset-top, 0px) - var(--rt) + 10px);

@@ -1,0 +1,53 @@
+name: Deploy Worker
+
+# Deploys cloudflare-worker/ to Cloudflare with Wrangler whenever that folder
+# changes on main (or on demand from the Actions tab).
+#
+# ONE-TIME SETUP — repo Settings → Secrets and variables → Actions:
+#   CLOUDFLARE_API_TOKEN   a token made from Cloudflare's "Edit Cloudflare Workers" template
+#   CLOUDFLARE_ACCOUNT_ID  the Account ID shown on the Workers & Pages overview page
+# Until both exist this workflow does nothing (it passes without deploying).
+#
+# The Worker's secrets (OPENAI_API_KEY, APP_PASSWORD, SUPABASE_SECRET_KEY) stay
+# in Cloudflare and are never in this repo; Wrangler leaves them untouched.
+
+on:
+  push:
+    branches: [main]
+    paths: ['cloudflare-worker/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Check that the Cloudflare secrets are set
+        id: gate
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Cloudflare secrets are not set yet, so the Worker was NOT deployed. See the comment at the top of this workflow."
+          fi
+      - name: Deploy with Wrangler
+        if: steps.gate.outputs.ready == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: cloudflare-worker
+          command: deploy

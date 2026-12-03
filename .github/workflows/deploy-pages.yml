@@ -9,6 +9,14 @@ name: Deploy to GitHub Pages
 #     had to publish — slow and flaky. _site is ~13MB of just what's served.
 #   • The Deploy step auto-retries once if GitHub's Pages backend hiccups.
 #
+# STAGING (v1.4.0): the same run also publishes the `next` branch under /next/
+#   → https://brwilliams88.github.io/StoryTime/next/
+#   It is the same origin as the live app, so it uses the same saved sign-in,
+#   characters and library — a release can be tested with real books before it
+#   is merged to main. Pages only deploys from main, so staging refreshes on a
+#   push to main: bump the pointer in .github/staging.txt to restage `next`.
+#   When `next` has nothing new, /next/ is simply left out.
+#
 # ONE-TIME SETUP (already done): Settings → Pages → Source = "GitHub Actions".
 # If a deploy ever still fails, just re-run it from the Actions tab (no new
 # commit needed) — the workflow_dispatch trigger also lets you run it manually.
@@ -37,6 +45,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Assemble site (only the files we actually serve — no .git / dev dirs)
@@ -44,6 +54,15 @@ jobs:
           mkdir _site
           # CHANGELOG.txt is fetched at runtime by Settings → What's New (v1.3.2)
           cp -r index.html sw.js manifest.json .nojekyll CHANGELOG.txt css js assets vendor _site/
+      - name: Add the staging copy at /next/ (only when the next branch is ahead of main)
+        run: |
+          if git fetch origin next 2>/dev/null && [ "$(git rev-list --count HEAD..origin/next)" != "0" ]; then
+            mkdir -p _site/next
+            git archive origin/next index.html sw.js manifest.json CHANGELOG.txt css js assets vendor | tar -x -C _site/next
+            echo "Staged $(git rev-parse --short origin/next) at /next/"
+          else
+            echo "next has nothing new: no staging copy published"
+          fi
       - name: Upload site
         uses: actions/upload-pages-artifact@v3
         with:

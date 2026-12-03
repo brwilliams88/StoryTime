@@ -1,6 +1,12 @@
 // =====================================================================
-//  ███  WORKER REV: v1.2.4  (2026-07-28)  ███  (OpenAI proxy forwards multipart — needed for Coloring Pages)
-//  Changes since last deploy: proxyOpenAI now forwards the ORIGINAL
+//  ███  WORKER REV: v1.4.0  (2026-12-02)  ███  (OpenAI proxy STREAMS replies through — lets the app draw while the story is written)
+//  Changes since last deploy: proxyOpenAI no longer waits for OpenAI's whole
+//    reply before answering — it pipes the response body straight through and
+//    keeps OpenAI's own Content-Type. Streamed story replies (text/event-stream)
+//    now reach the app token by token, so it can start the cover a few seconds
+//    in. Non-streamed replies (images, helpers) are byte-for-byte the same.
+//    The app works with the OLD worker too — it just doesn't get the head start.
+//  Previously (v1.2.4): proxyOpenAI forwards the ORIGINAL
 //    Content-Type header and the RAW request body instead of assuming JSON.
 //    This is required for /v1/images/edits (image-to-image), which uses
 //    multipart/form-data — the Coloring Page export sends the page's real
@@ -191,10 +197,15 @@ async function proxyOpenAI(request, env, endpoint) {
   } catch (err) {
     return jsonResponse({ error: 'Failed to reach OpenAI', detail: err.message }, 502);
   }
-  const responseBody = await openaiResponse.text();
-  return new Response(responseBody, {
+  // Pipe the body through as it arrives (no buffering) and keep OpenAI's
+  // Content-Type, so streamed replies stay streams.
+  return new Response(openaiResponse.body, {
     status: openaiResponse.status,
-    headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+    headers: {
+      'Content-Type': openaiResponse.headers.get('Content-Type') || 'application/json',
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+    },
   });
 }
 

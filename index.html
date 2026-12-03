@@ -10,10 +10,10 @@
 
   <title>StoryTime</title>
 
-  <link rel="icon" type="image/png" sizes="32x32" href="assets/icons/favicon-32.png?v=1.3.2" />
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png?v=1.3.2" />
-  <link rel="apple-touch-icon" href="assets/icons/icon-180.png?v=1.3.2" />
-  <link rel="manifest" href="manifest.json?v=1.3.2" />
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/icons/favicon-32.png?v=1.4.0" />
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png?v=1.4.0" />
+  <link rel="apple-touch-icon" href="assets/icons/icon-180.png?v=1.4.0" />
+  <link rel="manifest" href="manifest.json?v=1.4.0" />
   <meta name="theme-color" content="#1b1b3a" />
   <!-- NO apple-mobile-web-app-capable / status-bar-style ON PURPOSE (removed v1.0.4).
        Adding them in v1.0.0 made the iOS home-screen launch STANDALONE, which changed
@@ -26,8 +26,8 @@
        Do NOT re-add these without redesigning the reader for safe areas first. -->
   <meta name="apple-mobile-web-app-title" content="StoryTime" />
 
-  <link rel="stylesheet" href="vendor/cropper.min.css?v=1.3.2" />
-  <link rel="stylesheet" href="css/style.css?v=1.3.2" />
+  <link rel="stylesheet" href="vendor/cropper.min.css?v=1.4.0" />
+  <link rel="stylesheet" href="css/style.css?v=1.4.0" />
 </head>
 <body>
 
@@ -37,7 +37,7 @@
     <div v-if="showSplash" class="splash" @click="dismissSplash">
       <div class="splash-content">
         <div class="splash-icon-wrap">
-          <img class="splash-icon" src="assets/icons/icon-splash.png?v=1.3.2" alt="StoryTime" width="512" height="512" />
+          <img class="splash-icon" src="assets/icons/icon-splash.png?v=1.4.0" alt="StoryTime" width="512" height="512" />
         </div>
         <h1 class="splash-title">StoryTime</h1>
         <div class="splash-version">{{ version }}</div>
@@ -437,6 +437,10 @@
                only appear when you tap the screen, and hide while turning pages. -->
           <!-- Back-to-shelf is hidden on shared links (there is no shelf to go to). -->
           <button v-if="!shareMode" @click="closeBook" :class="['reader-back', { 'reader-ui-hide': !readerUiShow }]" aria-label="Back to library">‹</button>
+          <!-- Night reading (v1.4.0): dims + warms the book for a dark room. Remembered per device. -->
+          <button @click.stop="toggleNightReading" :class="['reader-night', { 'reader-ui-hide': !readerUiShow, on: nightReading, solo: shareMode }]" :aria-pressed="nightReading ? 'true' : 'false'" :aria-label="nightReading ? 'Turn off night reading' : 'Turn on night reading'" :title="nightReading ? 'Night reading is on' : 'Night reading'">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.4 14.6A8.5 8.5 0 0 1 9.4 3.6a.7.7 0 0 0-.9-.9A9.9 9.9 0 1 0 21.3 15.5a.7.7 0 0 0-.9-.9z"/></svg>
+          </button>
           <div v-if="currentStoryPage || isOnStoryToolbox" :class="['reader-pagenum', { 'reader-ui-hide': !readerUiShow }]">{{ pageShortLabel }}</div>
           <!-- Cover only: jump straight to the back of the book (its info/end spread). Hidden on shared links. -->
           <button v-if="isOnCover && !shareMode" @click="openToBack" :class="['reader-about', { 'reader-ui-hide': !readerUiShow }]" aria-label="About this book">
@@ -538,7 +542,7 @@
                 </div>
               </div>
               <div class="spread-text">
-                <p>{{ currentStoryPage.text }}</p>
+                <p v-for="(para, pi) in storyParas(currentStoryPage.text)" :key="pi">{{ para }}</p>
                 <div v-if="isOnLastTextPage" class="the-end">
                   <span class="the-end-text">The End</span>
                 </div>
@@ -605,6 +609,9 @@
         </div>
 
       </main>
+
+      <!-- Night reading veil: sits above the whole reader (page turns included) and never takes a tap -->
+      <div v-if="view === 'story' && nightReading" class="night-veil" aria-hidden="true"></div>
 
       <!-- Brief "link copied" confirmation (desktop share fallback only) -->
       <div v-if="shareCopied" class="share-toast">Link copied</div>
@@ -676,7 +683,7 @@
           </details>
 
           <details class="inspect-section" v-if="inspectingImage.enriched_prompt">
-            <summary>Enriched prompt (gpt-4o-mini)</summary>
+            <summary>Enriched prompt (helper model)</summary>
             <pre class="debug-code">{{ inspectingImage.enriched_prompt }}</pre>
           </details>
 
@@ -1146,11 +1153,10 @@
             <div class="settings-row"><span>Books &amp; characters</span><strong>Supabase</strong></div>
             <div class="settings-row"><span>Images</span><strong>Cloudflare R2</strong></div>
             <div class="settings-sub">Models</div>
-            <div class="settings-row"><span>Storyteller</span><strong>gpt-4o</strong></div>
-            <div class="settings-row"><span>Pictures</span><strong>{{ imageEngine === 'v2' ? 'gpt-image-2 + cover anchor' : 'gpt-image-1 (Classic)' }}</strong></div>
-            <div class="settings-row"><span>Prompt polish &amp; quizzes</span><strong>gpt-4o-mini</strong></div>
-            <div class="settings-row"><span>Coloring pages</span><strong>gpt-image-2 (low)</strong></div>
-            <div class="settings-row"><span>Character thumbnails</span><strong>gpt-image-2 (low)</strong></div>
+            <div class="settings-row"><span>Storyteller</span><strong>{{ modelLabels.storyteller }}</strong></div>
+            <div class="settings-row"><span>Pictures</span><strong>{{ modelLabels.pictures }}</strong></div>
+            <div class="settings-row"><span>Picture briefs, quizzes &amp; characters</span><strong>{{ modelLabels.helpers }}</strong></div>
+            <div class="settings-row"><span>Coloring pages &amp; thumbnails</span><strong>{{ modelLabels.small }}</strong></div>
             <div class="settings-row-actions">
               <button @click="resetPassword" class="btn-secondary btn-small">🚪 Log Out of StoryTime</button>
             </div>
@@ -1181,13 +1187,6 @@
               <button :class="{ active: imageGenMode === 'skip' }" @click="setImageGenMode('skip')">No pictures (text only)</button>
             </div>
             <p class="settings-fine-print">Resets to "Draw all" after one story.</p>
-
-            <div class="settings-sub">Picture engine</div>
-            <div class="settings-segment settings-segment-stacked">
-              <button :class="{ active: imageEngine === 'v2' }" @click="imageEngine !== 'v2' && toggleImageEngine()">✨ New (gpt-image-2 + anchor)</button>
-              <button :class="{ active: imageEngine === 'v1' }" @click="imageEngine !== 'v1' && toggleImageEngine()">Classic (gpt-image-1)</button>
-            </div>
-            <p class="settings-fine-print">New: richer pictures, characters stay consistent across pages (each page references a small copy of the cover), ~3× slower per picture, ~$0.60 a story. Classic: the pre-v1.3 look, faster and ~$0.45. Switching resets the loading-time calibration.</p>
 
             <div class="settings-sub">Last generation</div>
             <div class="settings-row"><span>Text</span><strong>{{ formatCostFriendly(currentTextCost) }}</strong></div>
@@ -1222,7 +1221,7 @@
             <div class="settings-sub">Debug output</div>
             <p v-if="!lastPrompt && !lastRawResponse" class="settings-fine-print">Empty until you generate a story in this session — then the exact prompt and the raw model reply show up here.</p>
             <details v-if="lastPrompt" class="settings-sub-collapse">
-              <summary>Prompt sent to GPT-4o</summary>
+              <summary>Prompt sent to the storyteller</summary>
               <button @click="copyToClipboard(lastPrompt)" class="btn-secondary btn-tiny">Copy</button>
               <pre class="debug-code">{{ lastPrompt }}</pre>
             </details>
@@ -1553,18 +1552,18 @@
   <!-- Self-hosted + version-pinned so the app boots and runs fully offline (the
        service worker caches same-origin assets; it can't cache cross-origin CDNs).
        Vue 3.5.40 · Cropper 1.5.13 · canvas-confetti 1.9.3 · GSAP 3.12.5 -->
-  <script src="vendor/vue.global.js?v=1.3.2"></script>
-  <script src="vendor/cropper.min.js?v=1.3.2"></script>
-  <script src="vendor/canvas-confetti.min.js?v=1.3.2"></script>
-  <script src="vendor/gsap.min.js?v=1.3.2"></script>
-  <script src="js/storage.js?v=1.3.2"></script>
-  <script src="js/imageStorage.js?v=1.3.2"></script>
-  <script src="js/api.js?v=1.3.2"></script>
-  <script src="js/sync.js?v=1.3.2"></script>
-  <script src="js/pageShadow.js?v=1.3.2"></script>
-  <script src="js/pageCurl.js?v=1.3.2"></script>
-  <script src="js/export.js?v=1.3.2"></script>
-  <script src="js/app.js?v=1.3.2"></script>
+  <script src="vendor/vue.global.js?v=1.4.0"></script>
+  <script src="vendor/cropper.min.js?v=1.4.0"></script>
+  <script src="vendor/canvas-confetti.min.js?v=1.4.0"></script>
+  <script src="vendor/gsap.min.js?v=1.4.0"></script>
+  <script src="js/storage.js?v=1.4.0"></script>
+  <script src="js/imageStorage.js?v=1.4.0"></script>
+  <script src="js/api.js?v=1.4.0"></script>
+  <script src="js/sync.js?v=1.4.0"></script>
+  <script src="js/pageShadow.js?v=1.4.0"></script>
+  <script src="js/pageCurl.js?v=1.4.0"></script>
+  <script src="js/export.js?v=1.4.0"></script>
+  <script src="js/app.js?v=1.4.0"></script>
 
   <script>
     // Shared links are served from the Worker origin (cross-origin to sw.js) and
