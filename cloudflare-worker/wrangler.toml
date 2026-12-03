@@ -8,6 +8,7 @@ name = "storytime-api"
 main = "worker.js"
 compatibility_date = "2026-05-23"
 workers_dev = true          # keep https://storytime-api.<account>.workers.dev
+preview_urls = false        # no per-version preview addresses; the app only uses the main one
 
 # Keep plain-text variables that were set in the Cloudflare dashboard
 # (SUPABASE_URL) instead of deleting them because they are not listed here.
