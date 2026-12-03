@@ -9,12 +9,13 @@ This folder contains the source code for the StoryTime API proxy.
 `wrangler.toml` here. It needs two repo secrets, set once under
 Settings → Secrets and variables → Actions:
 
-- `CLOUDFLARE_API_TOKEN`: in Cloudflare, My Profile → API Tokens → Create
-  Token → the **Edit Cloudflare Workers** template.
+- `CLOUDFLARE_API_TOKEN`: in Cloudflare, open the Worker → Settings → Builds →
+  "API token for external CI/CD" → **Create token** (it can deploy only this
+  Worker).
 - `CLOUDFLARE_ACCOUNT_ID`: the Account ID on the Workers & Pages overview page.
 
-Until both exist the workflow does nothing. Before the first GitHub deploy,
-check that `bucket_name` in `wrangler.toml` is the real R2 bucket name.
+Until both exist the workflow does nothing. `wrangler.toml` was checked against
+the live Worker's settings on 2026-12-03.
 
 **By hand (always works).** Open the Cloudflare dashboard → your Worker →
 "Edit code", paste the contents of `worker.js`, click **Deploy**. Compare the

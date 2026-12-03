@@ -13,9 +13,15 @@ workers_dev = true          # keep https://storytime-api.<account>.workers.dev
 # (SUPABASE_URL) instead of deleting them because they are not listed here.
 keep_vars = true
 
+# Logs are on in the dashboard (Settings > Observability). Listed here so a
+# deploy keeps them on.
+[observability]
+enabled = true
+
 # Images live in R2. The binding name must stay IMAGES (worker.js reads env.IMAGES).
-# bucket_name must be the bucket's real name in Cloudflare. If it is wrong the
-# deploy fails without changing the live Worker.
+# Checked against the live Worker's settings on 2026-12-03: bucket
+# storytime-images, compatibility date 2026-05-23, no flags, SUPABASE_URL as a
+# plain variable (kept by keep_vars), three secrets (never listed here).
 [[r2_buckets]]
 binding = "IMAGES"
 bucket_name = "storytime-images"
