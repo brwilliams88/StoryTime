@@ -1,0 +1,64 @@
+name: Release
+
+# Cuts a GitHub Release for the newest version in CHANGELOG.txt, if that
+# version does not have one yet. Runs when the changelog changes on main, so
+# every shipped version gets a tag and release notes with no manual step.
+
+on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.txt]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Read the newest changelog entry
+        id: entry
+        run: |
+          python3 - <<'PY'
+          import os, re
+          head = re.compile(r'^(v\d+\S*)\s+[-\u2014\u2013]\s+(\d{4}-\d{2}-\d{2})\s+[-\u2014\u2013]\s+(.+)$')
+          tag = title = date = None
+          bullets = []
+          for raw in open('CHANGELOG.txt', encoding='utf-8'):
+              line = raw.rstrip()
+              m = head.match(line)
+              if m:
+                  if tag:
+                      break
+                  tag, date, title = m.groups()
+                  continue
+              if not tag or not line.strip() or set(line.strip()) == {'-'}:
+                  continue
+              b = re.match(r'^\s+[\u2022\-]\s+(.*)$', line)
+              if b:
+                  bullets.append(b.group(1))
+              elif bullets and raw[:1].isspace():
+                  bullets[-1] += ' ' + line.strip()
+          if not tag:
+              raise SystemExit('No version entry found in CHANGELOG.txt')
+          with open('notes.md', 'w', encoding='utf-8') as f:
+              f.write('Released ' + date + '\n\n' + '\n'.join('- ' + x for x in bullets) + '\n')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+              f.write('tag=' + tag + '\n')
+              f.write('title=' + tag + ' - ' + title + '\n')
+          PY
+      - name: Create the release (skipped if it already exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.entry.outputs.tag }}
+          TITLE: ${{ steps.entry.outputs.title }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already has a release"
+          else
+            gh release create "$TAG" --title "$TITLE" --notes-file notes.md --target "$GITHUB_SHA"
+          fi

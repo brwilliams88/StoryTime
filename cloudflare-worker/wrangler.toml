@@ -1,0 +1,21 @@
+# Wrangler config for the StoryTime API proxy (used by .github/workflows/deploy-worker.yml).
+#
+# This file must describe the Worker's bindings exactly: on deploy, Wrangler
+# makes the live Worker match it. Secrets (OPENAI_API_KEY, APP_PASSWORD,
+# SUPABASE_SECRET_KEY) are never listed here and are left untouched.
+
+name = "storytime-api"
+main = "worker.js"
+compatibility_date = "2026-05-23"
+workers_dev = true          # keep https://storytime-api.<account>.workers.dev
+
+# Keep plain-text variables that were set in the Cloudflare dashboard
+# (SUPABASE_URL) instead of deleting them because they are not listed here.
+keep_vars = true
+
+# Images live in R2. The binding name must stay IMAGES (worker.js reads env.IMAGES).
+# bucket_name must be the bucket's real name in Cloudflare. If it is wrong the
+# deploy fails without changing the live Worker.
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "storytime-images"

@@ -17,31 +17,69 @@ const LENGTH_PRESETS = {
   long:    { total_pages: 9, words_per_page: 95, total_words: 855, minutes: 8 },
 };
 
+// =====================================================================
+// MODELS (v1.4.0) — the ONE place model names live. When OpenAI retires a
+// model, change it here (and its price in PRICING below); nothing else in
+// the app names a model. The Worker passes model names straight through.
+//   effort = reasoning effort for GPT-6 chat models ('none' | 'low' | ...).
+// Chosen in the Dec 2026 lab (28 pictures + 12 stories, measured costs):
+// Sol wrote clearly better stories; Flare drew in ~8s vs ~27s for Sunburst
+// at the same price; low/medium/high were hard to tell apart at book size.
+// =====================================================================
+const MODELS = {
+  story:      { id: 'gpt-6.2-sol', effort: 'low' },     // the storyteller
+  helper:     { id: 'gpt-6-luna',  effort: 'none' },    // picture briefs, quizzes, summaries, genre fix
+  builder:    { id: 'gpt-6-luna',  effort: 'none' },    // character profiles
+  vision:     { id: 'gpt-6.2-sol', effort: 'low' },     // describes a character photo
+  image:      { id: 'gpt-image-2.6-flare', quality: 'medium' },   // cover + pages
+  imageSmall: { id: 'gpt-image-2.6-flare', quality: 'low' },      // thumbnails + coloring pages
+};
+// Friendly names for Settings › Account & Services
+const MODEL_LABELS = {
+  storyteller: 'GPT-6.2 Sol',
+  pictures: 'GPT Image 2.6 Flare (medium) + cover anchor',
+  helpers: 'GPT-6 Luna',
+  small: 'GPT Image 2.6 Flare (low)',
+};
+
 const PRICING = {
-  inputPer1M: 2.50,
-  outputPer1M: 10.00,
-  miniInputPer1M:  0.15,
-  miniOutputPer1M: 0.60,
-  // Fallback per-image table — used ONLY when a response carries no usage
-  // block. Since v1.3.0 real costs are computed from measured tokens.
-  image: {
-    'gpt-image-1': {
-      '1024x1024': { low: 0.011, medium: 0.042, high: 0.167 },
-      '1024x1536': { low: 0.016, medium: 0.063, high: 0.25 },
-      '1536x1024': { low: 0.016, medium: 0.063, high: 0.25 },
-    },
-    'gpt-image-2': {
-      '1024x1024': { low: 0.006, medium: 0.053, high: 0.211 },
-    },
+  // $ per 1M tokens, chat models
+  chat: {
+    'gpt-6.2-sol':   { in: 2.00, out: 10.00 },
+    'gpt-6.1-terra': { in: 1.00, out: 5.00 },
+    'gpt-6-luna':    { in: 0.10, out: 0.50 },
   },
-  // $ per 1M tokens for the Images API (verified against real usage blocks
-  // in the v1.3 lab: e.g. 1756 output tokens × $30/M = $0.0527 = official
-  // medium price). Reference/anchor images bill as imageIn tokens.
+  // $ per 1M tokens for the Images API. Real costs are computed from the
+  // usage block each call returns; reference/anchor images bill as imageIn.
   imageTokens: {
-    'gpt-image-1': { textIn: 5.0, imageIn: 10.0, output: 40.0 },
-    'gpt-image-2': { textIn: 5.0, imageIn: 8.0,  output: 30.0 },
+    'gpt-image-2.6-flare':    { textIn: 5.0, imageIn: 8.0, output: 30.0 },
+    'gpt-image-2.6-sunburst': { textIn: 5.0, imageIn: 8.0, output: 30.0 },
+  },
+  // Fallback per-image table (1024x1024) — used ONLY if a response carries
+  // no usage block. Output tokens measured in the lab: 824 / 1449 / 1756.
+  image: {
+    'gpt-image-2.6-flare':    { low: 0.025, medium: 0.044, high: 0.053 },
+    'gpt-image-2.6-sunburst': { low: 0.025, medium: 0.044, high: 0.053 },
   },
 };
+
+// Cost of one chat call from its usage block (reasoning tokens bill as output
+// and are already inside completion_tokens).
+function chatCost(model, usage) {
+  const r = PRICING.chat[model] || PRICING.chat[MODELS.story.id];
+  const u = usage || {};
+  return ((u.prompt_tokens || 0) * r.in + (u.completion_tokens || 0) * r.out) / 1e6;
+}
+
+// Build a chat request body for one of the MODELS roles.
+// temperature is only sent when reasoning is off (reasoning models reject it).
+function chatBody(role, messages, extra) {
+  const m = MODELS[role];
+  const body = { model: m.id, messages, reasoning_effort: m.effort };
+  const x = Object.assign({}, extra || {});
+  if (m.effort !== 'none') delete x.temperature;
+  return Object.assign(body, x);
+}
 
 // Exact cost of one Images-API call, from the usage block it returned.
 // Falls back to the price table if the response had no usage data.
@@ -89,7 +127,7 @@ const INGREDIENT_GUIDANCE = {
 
 // ----- Artwork style guidance -----
 const ARTWORK_STYLE_GUIDANCE = {
-  'surprise-me':    null,  // null = let GPT-4o choose based on story context
+  'surprise-me':    null,  // null = let the storyteller choose based on story context
   'watercolor':     'warm watercolor children\'s book illustration, soft painterly brushstrokes, gentle textures, hand-painted feel',
   'crayon':         'CHUNKY childlike crayon drawing, visible waxy strokes, paper texture peeking through, slightly imperfect coloring like a real kid drew it',
   'comic-book':     'classic American comic book illustration, bold black ink outlines, halftone dot shading, vibrant pop-art primary color palette, dynamic action poses',
@@ -101,7 +139,7 @@ const ARTWORK_STYLE_GUIDANCE = {
   'stuffies':       'EVERY character rendered as a REAL, PHYSICAL stuffed animal / plush toy — photographic realism of the plush itself. Realistic soft fabric with visible fuzz, fluff, and fibers; yarn or felt details; stitched seams and visible thread stitching; button or glossy plastic safety eyes; slightly lumpy hand-sewn shape. Small authentic touches: a sewn-on fabric tag, a loose thread, or a tiny bit of stuffing peeking from a seam. NOT cartoon, NOT sketched, NOT flat illustration — they look like actual plush toys you could pick up. IMPORTANT: the SETTING and scenery follow the story (forest, ocean, space, castle, etc.) — do NOT default to a bedroom or toy shelf unless the story actually calls for it. Plush characters exist within the real story world',
   'paper-cutouts':  'Layered collage artwork made from CONSTRUCTION PAPER as if assembled by a child for an art project. Pieces are cut out with VISIBLY IMPERFECT scissor lines, some edges torn or ripped, occasional crinkled or slightly wrinkled paper. Pieces are stacked and overlapped, sometimes with visible glue spots. Backgrounds incorporate CARDBOARD with visible corrugated edges in places. Color palette is bright but limited like a kid\'s craft box. Recognizable characters and scenes, but with the charming imperfection of a kid\'s hands-on art project — enthusiastic and heartfelt rather than polished',
   'chalkboard':     'A SIMPLE, AMATEUR chalk drawing on a dark chalkboard — as if doodled by a child or an untrained hand, NOT by a professional artist. CRUDE and BASIC: wobbly uneven lines, rough simple shapes, stick-figure-level simplicity. STRICTLY LIMITED palette of just white chalk plus 2-3 other chalk colors. NO realistic shading, NO blending, NO gradients, NO fine detail — fills are flat, scratchy, and often left incomplete (just outlines, partially colored in). Lines are scratchy and broken with visible chalk dust and the occasional smudge or half-erased mark. The whole image should obviously read as basic chalkboard scribbles — flat, childlike, and unpolished. Avoid anything that looks skilled or detailed',
-  // ----- New styles added v0.12.2 (each sampled via gpt-image-1 before adding) -----
+  // ----- New styles added v0.12.2 (each sampled before adding) -----
   '3d-printed':     'EVERY character AND the entire environment rendered as a real, physical FDM 3D-PRINTED diorama from a hobby-grade desktop printer. The horizontal FILAMENT PRINT LAYER LINES are DISTINCTLY, PROMINENTLY VISIBLE across every single surface — evenly spaced ridged striations that unmistakably read as stacked extruded-plastic print layers, a slightly coarser layer height like an affordable printer, following the contours of each form (curving around arms, faces, tree trunks, waves). Clear stair-stepping on sloped and curved surfaces, a faint vertical z-seam where each layer closes, occasional tiny support nubs — but still a clean, decent-quality print (not failed, melted or stringy). Matte PLA plastic with a slight satin sheen. MULTI-COLOR from different filament spools: each part is ONE FLAT, SOLID, UNIFORM filament color (red jacket, tan skin, green dragon, brown log, green trees, blue water) with clean color changes at part boundaries — the color IS the plastic, never painted gradients or soft shading. CRITICAL: a COMPLETE printed SCENE, not an isolated figurine — the WHOLE story setting is 3D-printed too: printed trees, grass, ground, rocks, water and waves, buildings, background objects, and a printed backdrop/sky. Setting follows the story. Do NOT place the models on a blank white or empty studio background — FILL the frame with the printed diorama world. Soft natural lighting. NOT smooth CGI, NOT clay, NOT ceramic — the stacked printed FILAMENT layer texture must be obvious on every surface',
   'photorealistic': 'PHOTOREALISTIC cinematic illustration, rendered like a high-end film still or professional photograph. Physically accurate natural lighting, soft global illumination, realistic materials and micro-textures (skin, fur, fabric, wood, water), shallow depth of field with gentle bokeh, subtle atmospheric haze, and rich believable color grading with true-to-life detail. Warm, wondrous and inviting rather than gritty — the magic comes from lifelike beauty. NOT cartoon, NOT painterly — convincingly real',
   'stained-glass':  'STAINED-GLASS window artwork: every shape formed from panels of luminous colored glass separated by bold black LEAD CAME outlines (thick dark contour lines around every element). Jewel-tone palette — ruby, sapphire, emerald, amber, amethyst — with visible glass texture, subtle streaks and small bubbles in each pane, and a radiant BACKLIT glow as if bright sunlight streams through the window. Simplified elegant shapes, a decorative geometric border framing the scene. Reverent, glowing, cathedral-storybook beauty',
@@ -156,6 +194,7 @@ function buildStoryPrompt(formData, selectedCharacters, recentTitles) {
     `- Tell ONE cohesive story with a clear arc: setup, rising action, a moment of change or discovery, and a resolved conclusion.`,
     `- Characters introduced on page 1 stay consistent throughout — same names, personalities, voices. Do NOT introduce new important characters in the final page.`,
     `- Use varied sentence rhythm and beautiful read-aloud language.`,
+    `- LAYOUT: write each page as 1 to 4 short paragraphs, separated by a blank line. When a new person speaks, start a new paragraph. Paragraph breaks take up room on the page, so stay inside the word cap.`,
     `- ${intensityNote}`,
     `- ${vocabNote}`,
   );
@@ -209,6 +248,8 @@ function buildStoryPrompt(formData, selectedCharacters, recentTitles) {
     `- Images should depict EXACTLY what the page text describes — no inventing scenes not in the text.`,
     `- The app will enrich your image prompts further before sending to the image model — your job is to nail the SCENE accurately.`,
     `- Each page also carries a "continuity" line: the VISUAL state that carries into that scene — the outfit each character currently wears (note any change), objects they have acquired and still carry, and the location + time of day. Keep it to ONE short sentence; it keeps the illustrations consistent as the story develops.`,
+    `- OUTFITS: the named characters wear the signature outfit from their Visual description on every page. Only change an outfit when the story itself changes it (pyjamas at bedtime, a costume, a swimsuit), and then say so in "continuity". Never invent a different everyday outfit.`,
+    `- SUPPORTING CAST: if you invent side characters who appear on MORE THAN ONE page (the dads, a shopkeeper, a dragon), list each once in "cast" with a short fixed label and a one-sentence look (age, build, hair, clothing colours). Use that exact label for them in every image_prompt. One-off background people do not go in "cast".`,
     ``
   );
 
@@ -257,28 +298,14 @@ function buildStoryPrompt(formData, selectedCharacters, recentTitles) {
     `  "style_anchor": "the consistent illustration style for this entire story (a descriptive phrase)",`,
     `  "chosen_art_style": "(only if you chose the style yourself) the closest match from the provided list, verbatim",`,
     `  "chosen_genre": "(only if the genre was left to you) the closest match from the provided genre list, verbatim",`,
+    `  "cast": [ { "name": "the baker", "look": "one sentence: age, build, hair, clothing colours" } ],`,
     `  "cover_image_prompt": "vivid scene for the cover — describe characters and setting only, no mention of 'book cover' or text",`,
     `  "pages": [`,
     `    { "page_number": 1, "text": "...", "image_prompt": "scene description with action verb and composition", "continuity": "one short sentence: current outfits, objects carried, location + time of day" },`,
     `    { "page_number": 2, "text": "...", "image_prompt": "...", "continuity": "..." }`,
-    `  ],`,
-    `  "quiz": {`,
-    `    "comprehension": [`,
-    `      { "question": "...", "options": ["A","B","C","D"], "correct": 0 },`,
-    `      { "question": "...", "options": ["A","B","C","D"], "correct": 2 },`,
-    `      { "question": "...", "options": ["A","B","C","D"], "correct": 1 }`,
-    `    ],`,
-    `    "reflection": [`,
-    `      "open-ended reflection question 1",`,
-    `      "open-ended reflection question 2"`,
-    `    ]`,
-    `  }`,
+    `  ]`,
     `}`,
-    ``,
-    `Quiz rules:`,
-    `- 3 comprehension multiple-choice questions about specific story details. Options must all be plausible. "correct" is the index (0-3) of the right answer.`,
-    `- 2 reflection questions that connect the story to the reader's own life — age-appropriate.`,
-    `- Quiz language matches the age range of the reader.`,
+    `Output the keys in exactly this order. "cast" is an empty array when there are no recurring side characters.`,
     ``,
     `TITLE RULES:`,
     `- The title must be DISTINCTIVE and specific to THIS story: draw it from the story's most memorable object, moment, place or twist (a story about trading a dollar up to a house wants a title like "Seven Swaps to a House", not "Kai's Trading Adventure").`,
@@ -301,27 +328,143 @@ function buildStoryPrompt(formData, selectedCharacters, recentTitles) {
 // =====================================================================
 // GENERATE STORY
 // =====================================================================
-async function generateStory(formData, selectedCharacters, password, recentTitles) {
+// The story streams (v1.4.0). onPartial(partialStory) fires as the reply
+// arrives, each time with every field / page that is COMPLETE so far, so
+// the app can start drawing the cover while the pages are still being
+// written. Works through an older Worker too: that one buffers the whole
+// reply, so the partials simply all arrive at the end (no speed-up, no harm).
+async function generateStory(formData, selectedCharacters, password, recentTitles, onPartial) {
   const prompt = buildStoryPrompt(formData, selectedCharacters, recentTitles);
-  const requestBody = {
-    model: 'gpt-4o',
-    messages: [{ role: 'user', content: prompt }],
+  const requestBody = chatBody('story', [{ role: 'user', content: prompt }], {
     response_format: { type: 'json_object' },
-    temperature: 0.9,
-  };
+    stream: true,
+    stream_options: { include_usage: true },
+  });
 
   let lastError = null;
-  let attempt = 0;
-  while (attempt < 2) {
-    attempt++;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let emitted = false;
     try {
-      return await callOpenAIChat(requestBody, password, prompt);
+      return await streamOpenAIChatJson(requestBody, password, prompt, (p) => { emitted = true; if (onPartial) onPartial(p); });
     } catch (err) {
       lastError = err;
-      if (!err.isJsonParseError) break;
+      // Only a failure BEFORE anything streamed is safe to retry silently —
+      // after that, pictures may already be drawing from the first attempt.
+      if (emitted || err.isAuth || attempt === 1) break;
+      await new Promise(r => setTimeout(r, 1200));
     }
   }
   throw lastError;
+}
+
+// Largest valid prefix of a still-streaming JSON object. Cuts only where a
+// top-level field, or an element of a top-level array (a page), has fully
+// arrived — so every page in the result is complete, never half-written.
+function parsePartialJson(text) {
+  const stack = [];
+  let inStr = false, esc = false, cut = -1, closers = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { inStr = true; continue; }
+    if (ch === '{' || ch === '[') { stack.push(ch); continue; }
+    if (ch === '}' || ch === ']') {
+      stack.pop();
+      if (stack.length === 1) { cut = i + 1; closers = '}'; }
+      else if (stack.length === 2 && stack[1] === '[') { cut = i + 1; closers = ']}'; }
+      else if (stack.length === 0) { cut = i + 1; closers = ''; }
+      continue;
+    }
+    if (ch === ',' && stack.length === 1) { cut = i; closers = '}'; }
+  }
+  if (cut < 0) return null;
+  try { return JSON.parse(text.slice(0, cut) + closers); } catch (e) { return null; }
+}
+
+async function streamOpenAIChatJson(requestBody, password, promptForReturn, onPartial) {
+  const response = await fetch(`${WORKER_URL}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-App-Password': password },
+    body: JSON.stringify(requestBody),
+  });
+  if (response.status === 401) { const e = new Error('Wrong password. Open Settings to reset.'); e.isAuth = true; throw e; }
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`API call failed (HTTP ${response.status}): ${errText}`);
+  }
+
+  let content = '', usage = null, raw = '', lastLen = 0;
+  const feedLine = (line) => {
+    if (!line.startsWith('data:')) return;
+    const d = line.slice(5).trim();
+    if (!d || d === '[DONE]') return;
+    let j; try { j = JSON.parse(d); } catch (e) { return; }
+    if (j.error) throw new Error((j.error && j.error.message) || 'The story stream reported an error.');
+    if (j.usage) usage = j.usage;
+    const delta = j.choices && j.choices[0] && j.choices[0].delta;
+    if (delta && typeof delta.content === 'string') content += delta.content;
+  };
+  const emit = () => {
+    if (!onPartial || content.length === lastLen) return;
+    lastLen = content.length;
+    const partial = parsePartialJson(content);
+    if (partial) onPartial(partial);
+  };
+
+  if (response.body && response.body.getReader) {
+    const reader = response.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const chunk = dec.decode(value, { stream: true });
+      raw += chunk; buf += chunk;
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) feedLine(line.trim());
+      emit();
+    }
+    if (buf.trim()) feedLine(buf.trim());
+  } else {
+    raw = await response.text();
+    raw.split('\n').forEach(l => feedLine(l.trim()));
+  }
+
+  // Not a stream after all (a plain JSON completion)? Read it the old way.
+  if (!content) {
+    try {
+      const whole = JSON.parse(raw);
+      if (whole.error) throw new Error(whole.error.message || 'The storyteller returned an error.');
+      content = whole.choices[0].message.content || '';
+      usage = whole.usage || usage;
+    } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
+  }
+  emit();
+
+  let parsed;
+  try {
+    parsed = JSON.parse(content.replace(/^\s*```(?:json)?/, '').replace(/```\s*$/, ''));
+  } catch (e) {
+    const err = new Error('The story did not arrive in one piece. Please try again.');
+    err.isJsonParseError = true;
+    throw err;
+  }
+
+  const u = usage || { prompt_tokens: 0, completion_tokens: 0 };
+  return {
+    story: parsed,
+    prompt: promptForReturn,
+    rawResponse: { model: requestBody.model, usage: u, content },
+    tokens: u,
+    cost: chatCost(requestBody.model, u),
+    parsed,
+  };
 }
 
 async function callOpenAIChat(requestBody, password, promptForReturn) {
@@ -348,17 +491,12 @@ async function callOpenAIChat(requestBody, password, promptForReturn) {
   }
 
   const usage = data.usage || { prompt_tokens: 0, completion_tokens: 0 };
-  const isMini = requestBody.model && requestBody.model.includes('mini');
-  const inputRate = isMini ? PRICING.miniInputPer1M : PRICING.inputPer1M;
-  const outputRate = isMini ? PRICING.miniOutputPer1M : PRICING.outputPer1M;
-  const cost = (usage.prompt_tokens * inputRate / 1e6) + (usage.completion_tokens * outputRate / 1e6);
-
   return {
     story: parsed,
     prompt: promptForReturn,
     rawResponse: data,
     tokens: usage,
-    cost,
+    cost: chatCost(requestBody.model, usage),
     parsed,
   };
 }
@@ -400,12 +538,10 @@ Return ONLY valid JSON (no other text):
   "safe_fallback_visual_description": "..."
 }`;
 
-  const requestBody = {
-    model: 'gpt-4o',
-    messages: [{ role: 'user', content: prompt }],
+  const requestBody = chatBody('builder', [{ role: 'user', content: prompt }], {
     response_format: { type: 'json_object' },
     temperature: 0.8,
-  };
+  });
 
   const result = await callOpenAIChat(requestBody, password, prompt);
   return {
@@ -437,12 +573,10 @@ Return ONLY valid JSON:
 
 Make the character memorable, specific, charming. Avoid generic archetypes.`;
 
-  const requestBody = {
-    model: 'gpt-4o',
-    messages: [{ role: 'user', content: prompt }],
+  const requestBody = chatBody('builder', [{ role: 'user', content: prompt }], {
     response_format: { type: 'json_object' },
     temperature: 1.0,
-  };
+  });
 
   const result = await callOpenAIChat(requestBody, password, prompt);
   return { character: result.parsed, cost: result.cost, tokens: result.tokens };
@@ -451,13 +585,17 @@ Make the character memorable, specific, charming. Avoid generic archetypes.`;
 
 // =====================================================================
 // IMAGE PROMPT ENRICHMENT (two-stage)
-// Cheap call to gpt-4o-mini that turns a basic scene prompt into a
+// Cheap, fast helper-model call that turns a basic scene prompt into a
 // detail-rich one matching ChatGPT-style background expansion.
 // =====================================================================
-async function enrichImagePrompt(styleAnchor, basicPrompt, pageText, characters, password, storySoFar, prevEnriched) {
-  const charBlock = (characters && characters.length > 0)
+async function enrichImagePrompt(styleAnchor, basicPrompt, pageText, characters, password, storySoFar, prevEnriched, cast) {
+  let charBlock = (characters && characters.length > 0)
     ? characters.map(c => `- ${c.name}: ${c.visual_description}`).join('\n')
     : '(none — generic scene)';
+  if (cast && cast.length) {
+    charBlock += '\nRecurring side characters (refer to each by this exact label, keep this look):\n'
+      + cast.map(c => `- ${c.name}: ${c.look}`).join('\n');
+  }
 
   const continuityBlock = `
 CONTINUITY — keep the pictures consistent across the book (use the story so far below):
@@ -495,11 +633,7 @@ ${charBlock}
 
 Output the enriched image prompt now:`;
 
-  const requestBody = {
-    model: 'gpt-4o-mini',
-    messages: [{ role: 'user', content: prompt }],
-    temperature: 0.7,
-  };
+  const requestBody = chatBody('helper', [{ role: 'user', content: prompt }], { temperature: 0.7 });
 
   const result = await callOpenAIChatRaw(requestBody, password);
   return { enriched: result.text.trim(), cost: result.cost, tokens: result.tokens };
@@ -519,16 +653,12 @@ async function callOpenAIChatRaw(requestBody, password) {
   const data = await response.json();
   const text = data.choices[0].message.content;
   const usage = data.usage || { prompt_tokens: 0, completion_tokens: 0 };
-  const isMini = requestBody.model && requestBody.model.includes('mini');
-  const inputRate = isMini ? PRICING.miniInputPer1M : PRICING.inputPer1M;
-  const outputRate = isMini ? PRICING.miniOutputPer1M : PRICING.outputPer1M;
-  const cost = (usage.prompt_tokens * inputRate / 1e6) + (usage.completion_tokens * outputRate / 1e6);
-  return { text, cost, tokens: usage };
+  return { text, cost: chatCost(requestBody.model, usage), tokens: usage };
 }
 
 
 // =====================================================================
-// IMAGE GENERATION (gpt-image-1)
+// IMAGE GENERATION (model: MODELS.image)
 // =====================================================================
 // v1.3.1 "anchor discipline" (each rule verified in the offline lab):
 //  - SCENE-SCOPED CAST: only characters actually present in this page's
@@ -540,14 +670,16 @@ async function callOpenAIChatRaw(requestBody, password) {
 //    composition, and never lends its faces/outfits to strangers. Both
 //    halves are required: scene-scoping alone still left an Akhil
 //    look-alike, because the model could see him in the anchor picture.
-// opts: { pageText, anchored, isCover }
+// opts: { pageText, anchored, isCover, cast }
+//   cast (v1.4.0) — side characters the storyteller invented who recur
+//   across pages; described only on the pages they appear in.
 function buildImagePrompt(styleAnchor, scenePrompt, characters, useFallback, continuity, opts) {
   const o = opts || {};
   const parts = [];
   if (styleAnchor) {
     parts.push(`Illustration style: ${styleAnchor}. Maintain this exact style consistently across all images in this story.`);
-    // gpt-image-2 renders more literally/richly than image-1 — without this
-    // it drifts softer styles (colored pencil, crayon, watercolor) toward
+    // The GPT Image 2.x models render literally and richly — without this
+    // they drift softer styles (colored pencil, crayon, watercolor) toward
     // detailed realism. Deliberately style-neutral wording so photoreal /
     // 3D styles are not harmed either.
     parts.push(`STYLE FIDELITY: stay strictly faithful to the illustration style described above — match its texture, linework, color handling, and level of stylization exactly. Do not render more photorealistically or in finer detail than the style itself calls for; the style defines the ceiling.`);
@@ -579,12 +711,21 @@ function buildImagePrompt(styleAnchor, scenePrompt, characters, useFallback, con
       parts.push(`- ${c.name}: ${c.visual_description}`);
     });
   }
+  // Recurring side characters (the dads, the shopkeeper): described the same
+  // way on every page they appear in, so they stop changing between pages.
+  const sideHere = (o.cast || []).filter(c => c && c.name && c.look &&
+    (o.isCover ? (scenePrompt || '').toLowerCase().includes(String(c.name).toLowerCase())
+               : haystack.includes(String(c.name).toLowerCase())));
+  if (sideHere.length > 0) {
+    parts.push(`Recurring side characters in this story — draw each one EXACTLY like this every time they appear:`);
+    sideHere.forEach(c => { parts.push(`- ${c.name}: ${c.look}`); });
+  }
   if (!o.isCover && all.length > 0) {
     const cast = present.map(c => c.name).join(', ') || 'none';
     if (o.anchored && absent.length > 0) {
       parts.push(`ANTI-BLEED: the attached reference image may also show ${absent.join(', ')}, who ${absent.length === 1 ? 'is' : 'are'} NOT in this scene. Do not include ${absent.join(', ')} anywhere in this image. Any other person here is a DIFFERENT person and must be visibly distinct from ${absent.join(', ')} — different face shape, different hairstyle, different skin tone, different eyewear, and completely different clothing colours and patterns.`);
     }
-    parts.push(`CAST OF THIS PAGE: the only named characters here are: ${cast}. Do NOT add any other named character from this story to this page${absent.length ? ' — in particular do NOT include ' + absent.join(', ') : ''}. Every other person the Scene calls for (a girl, a boy, a shopkeeper, passers-by) is a STRANGER who has never appeared before — invent them fresh with clearly DIFFERENT face, hair, skin tone, build and clothing from the named characters. It is completely fine for a page to show only one named character, or none.`);
+    parts.push(`CAST OF THIS PAGE: the only named characters here are: ${cast}. Do NOT add any other named character from this story to this page${absent.length ? ' — in particular do NOT include ' + absent.join(', ') : ''}. Every other person the Scene calls for (a girl, a boy, a shopkeeper, passers-by)${sideHere.length ? ', apart from the recurring side characters listed above,' : ''} is a STRANGER who has never appeared before — invent them fresh with clearly DIFFERENT face, hair, skin tone, build and clothing from the named characters. It is completely fine for a page to show only one named character, or none.`);
   }
   if (useFallback) {
     parts.push(`The characters in this image are ORIGINAL CREATIONS for this story. Do not interpret them as references to any existing copyrighted or trademarked characters from films, games, or shows. Render them based solely on the descriptions provided.`);
@@ -598,15 +739,15 @@ function buildImagePrompt(styleAnchor, scenePrompt, characters, useFallback, con
 }
 
 // options: { quality, size, model, anchorBlob }
-//   model      — 'gpt-image-2' (default since v1.3.0) or 'gpt-image-1'
+//   model      — defaults to MODELS.image
 //   anchorBlob — optional small reference image (the 256px cover anchor):
 //                when present the call goes through /v1/images/edits so the
 //                model keeps characters/palette consistent with the anchor.
 //                Anchor input bills by measured image tokens (256px ≈ $0.002).
 async function generateImage(fullPrompt, password, options = {}) {
-  const quality = options.quality || 'medium';
+  const quality = options.quality || MODELS.image.quality;
   const size = options.size || '1024x1024';
-  const model = options.model || 'gpt-image-2';
+  const model = options.model || MODELS.image.id;
   const anchorBlob = options.anchorBlob || null;
 
   let lastError = null;
@@ -674,9 +815,8 @@ async function generateImage(fullPrompt, password, options = {}) {
 }
 
 function costForImage(quality, size, model) {
-  const table = PRICING.image[model] || PRICING.image['gpt-image-1'];
-  const sizePricing = table[size] || table['1024x1024'];
-  return sizePricing[quality] || sizePricing.medium;
+  const table = PRICING.image[model] || PRICING.image[MODELS.image.id];
+  return table[quality] || table.medium;
 }
 
 
@@ -704,15 +844,13 @@ function generateFakeStory(formData) {
 }
 
 
-// Time until the reader OPENS — i.e. the cover + first wave of pages are drawn
-// and the loading screen disappears. The rest of the pictures stream in while
-// reading, so this is roughly constant regardless of book length (only text gen
-// scales). v1.3.2: numeric, feeds the progress arc instead of a hint string.
-// Fallback guesses until the calibrator has 3 real samples: story text (~20s)
-// + draft anchor (~21s) + first wave of cover + 4 pages in parallel (~60s).
+// Time until the reader OPENS — i.e. the story is written and the cover +
+// first wave of pages are drawn. Since v1.4.0 the pictures draw WHILE the
+// story is still being written, so this is roughly the writing time.
+// Fallback guesses until the calibrator has 3 real samples.
 function fallbackGenSeconds(lengthKey) {
-  const map = { short: 100, regular: 110, long: 120, 'extra-long': 120 };
-  return map[lengthKey] || 110;
+  const map = { short: 50, regular: 60, long: 75, 'extra-long': 80 };
+  return map[lengthKey] || 60;
 }
 
 
@@ -749,21 +887,6 @@ function formatCostFriendly(cost) {
 
 
 // =====================================================================
-// COST ESTIMATE (before generation)
-// =====================================================================
-function estimateStoryCost(formData, quality) {
-  const lengthInfo = LENGTH_PRESETS[formData.length] || LENGTH_PRESETS.regular;
-  const numImages = 1 + lengthInfo.total_pages;
-  const q = quality || 'medium';
-  const perImage = (PRICING.image['1024x1024'][q] || PRICING.image['1024x1024'].medium);
-  const imageCost = numImages * perImage;
-  const textCost = 0.030;             // ~estimate for GPT-4o story generation
-  const enrichmentCost = numImages * 0.0003;
-  return textCost + imageCost + enrichmentCost;
-}
-
-
-// =====================================================================
 // VISION: analyze a character photo — focus ONLY on the main subject
 // =====================================================================
 async function analyzeCharacterPhoto(base64DataUrl, password) {
@@ -790,17 +913,13 @@ For drawings/toys: art style, materials, and colors of the subject itself.
 
 Write a single descriptive paragraph (~100–150 words) of the subject's appearance. Be specific and concrete so the cartoon looks like them. No commentary or preamble — just the description.`;
 
-  const requestBody = {
-    model: 'gpt-4o',
-    messages: [{
-      role: 'user',
-      content: [
-        { type: 'text', text: prompt },
-        { type: 'image_url', image_url: { url: base64DataUrl } }
-      ]
-    }],
-    temperature: 0.6,
-  };
+  const requestBody = chatBody('vision', [{
+    role: 'user',
+    content: [
+      { type: 'text', text: prompt },
+      { type: 'image_url', image_url: { url: base64DataUrl } }
+    ]
+  }]);
 
   const result = await callOpenAIChatRaw(requestBody, password);
   return { description: result.text.trim(), cost: result.cost, tokens: result.tokens };
@@ -842,11 +961,7 @@ Title: ${story.title || '(untitled)'}
 Story:
 ${text}`;
 
-  const requestBody = {
-    model: 'gpt-4o-mini',
-    messages: [{ role: 'user', content: prompt }],
-    temperature: 0.95,
-  };
+  const requestBody = chatBody('helper', [{ role: 'user', content: prompt }], { temperature: 0.95 });
   const result = await callOpenAIChatRaw(requestBody, password);
   return { summary: result.text.trim(), cost: result.cost };
 }
@@ -857,7 +972,7 @@ ${text}`;
 // =====================================================================
 // Before v1.1.3 the storyteller was never asked WHICH genre it chose for a
 // "Surprise me" story, so those books are stuck labelled "surprise-me". The
-// genre is still plainly readable in the story itself, so a cheap gpt-4o-mini
+// genre is still plainly readable in the story itself, so a cheap helper-model
 // pass can recover it. Returns a value from GENRE_GUIDANCE, or '' if unsure.
 async function classifyStoryGenre(story, password) {
   const valid = Object.keys(GENRE_GUIDANCE).filter((g) => g !== 'surprise-me');
@@ -874,24 +989,23 @@ Title: ${story.title || '(untitled)'}
 Story:
 ${text}`;
 
-  const result = await callOpenAIChatRaw({
-    model: 'gpt-4o-mini',
-    messages: [{ role: 'user', content: prompt }],
-    temperature: 0,
-  }, password);
+  const result = await callOpenAIChatRaw(chatBody('helper', [{ role: 'user', content: prompt }], { temperature: 0 }), password);
   const guess = (result.text || '').trim().toLowerCase().replace(/[^a-z-]/g, '');
   return { genre: valid.includes(guess) ? guess : '', cost: result.cost };
 }
 
 
 // =====================================================================
-// QUIZ RETROFIT — generate a quiz for a story that predates quizzes
-// (same JSON shape the story-creation prompt produces)
+// QUIZ — written by the helper model from the finished story. Since v1.4.0
+// this is how EVERY book gets its quiz: in the background, after the book
+// has opened (nobody needs it until the last page, and leaving it out of
+// the storyteller's reply opens the book several seconds sooner). Also
+// still used by the Developer tool that adds quizzes to old books.
 // =====================================================================
 async function generateQuizForStory(story, password) {
   const text = (story.pages || []).map((p) => p.text || '').join('\n').slice(0, 6000);
   const age = (story.formData && story.formData.ageRange) || '';
-  const prompt = `Write a quiz for this children's story. Reply with ONLY this JSON — no markdown fences, no commentary:
+  const prompt = `Write a quiz for this children's story. Reply with ONLY this JSON object — no markdown fences, no commentary:
 
 {
   "comprehension": [
@@ -915,11 +1029,10 @@ Title: ${story.title || '(untitled)'}
 Story:
 ${text}`;
 
-  const result = await callOpenAIChatRaw({
-    model: 'gpt-4o-mini',
-    messages: [{ role: 'user', content: prompt }],
+  const result = await callOpenAIChatRaw(chatBody('helper', [{ role: 'user', content: prompt }], {
     temperature: 0.4,
-  }, password);
+    response_format: { type: 'json_object' },
+  }), password);
   let quiz = null;
   try {
     const raw = (result.text || '').replace(/^```(json)?/m, '').replace(/```\s*$/m, '').trim();
@@ -936,11 +1049,10 @@ ${text}`;
 // COLORING PAGE — redraw one of the story's real pictures as line art
 // (true image-to-image via /v1/images/edits; needs Worker REV v1.2.4+,
 // which forwards multipart bodies)
-// v1.3.2: gpt-image-2 LOW — the offline lab (2 pages × 4 configs) showed it
-// beats image-1 medium on fidelity (kept lego studs / brick walls, no solid
-// black fills in hair) at $0.0146 vs $0.0448 measured. image-2 medium added
-// nothing visible. NOTE: image-2 bills the source picture at 1024 input
-// tokens (image-1: 194), so "low" is ~$0.015 here, not the $0.006 headline.
+// v1.4.0: MODELS.imageSmall (GPT Image 2.6 Flare, low). About 3 cents and a
+// few seconds per page. (v1.3.2 picked the low tier after a lab showed it
+// kept detail like lego studs without solid-black fills; medium added
+// nothing visible for line art.)
 // =====================================================================
 async function generateColoringImage(imageBlob, password) {
   const prompt = [
@@ -953,13 +1065,12 @@ async function generateColoringImage(imageBlob, password) {
   ].join(' ');
 
   const form = new FormData();
-  form.append('model', 'gpt-image-2');
+  form.append('model', MODELS.imageSmall.id);
   form.append('image', imageBlob, imageBlob.type === 'image/png' ? 'page.png' : 'page.jpg');
   form.append('prompt', prompt);
   form.append('n', '1');
   form.append('size', '1024x1024');
-  form.append('quality', 'low');
-  // (no input_fidelity — gpt-image-2 rejects the param)
+  form.append('quality', MODELS.imageSmall.quality);
 
   // NOTE: no Content-Type header — the browser sets the multipart boundary.
   const response = await fetch(`${WORKER_URL}/v1/images/edits`, {
@@ -980,7 +1091,7 @@ async function generateColoringImage(imageBlob, password) {
   const data = await response.json();
   const b64 = data.data && data.data[0] && data.data[0].b64_json;
   if (!b64) throw new Error('No image data in response');
-  return { b64, cost: imageCostFromUsage('gpt-image-2', data, 'low', '1024x1024') };
+  return { b64, cost: imageCostFromUsage(MODELS.imageSmall.id, data, MODELS.imageSmall.quality, '1024x1024') };
 }
 
 
@@ -1004,12 +1115,11 @@ STYLE:
 - Flat simple colors
 - Warm, inviting expression`;
 
-  // gpt-image-2 low since v1.3.0 — 45% cheaper than image-1 low ($0.006)
   const requestBody = {
-    model: 'gpt-image-2',
+    model: MODELS.imageSmall.id,
     prompt,
     size: '1024x1024',
-    quality: 'low',
+    quality: MODELS.imageSmall.quality,
     n: 1,
   };
 
@@ -1033,7 +1143,7 @@ STYLE:
       const data = await response.json();
       const b64 = data.data && data.data[0] && data.data[0].b64_json;
       if (!b64) throw new Error('No thumbnail data in response');
-      return { b64, cost: imageCostFromUsage('gpt-image-2', data, 'low', '1024x1024'), rawResponse: data };
+      return { b64, cost: imageCostFromUsage(MODELS.imageSmall.id, data, MODELS.imageSmall.quality, '1024x1024'), rawResponse: data };
     } catch (err) {
       lastError = err;
       if (attempt === 0 && /HTTP 5\d\d/.test(err.message)) {

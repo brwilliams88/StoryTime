@@ -9,6 +9,23 @@ Versioning guide:
   Patch rev (+0.0.1): bug fix, small tweak (optional — skip if change is trivial)
 
 --------------------------
+v1.4.0 - 2026-12-02 - New storyteller, pictures in 8 seconds, night reading - Worker REV v1.4.0 (optional)
+  • WHY NOW: OpenAI is switching off every model the app used. gpt-4o and gpt-4o-mini stop on Jan 14, 2027 and gpt-image-2 on Feb 10, 2027. This release moves everything to their replacements, chosen in a lab on four real pages and two real story prompts (28 pictures and 12 stories, costs measured off the API).
+  • A NEW STORYTELLER (GPT-6.2 Sol). The biggest change you will notice. Real dialogue, jokes that pay off later, sound words and refrains for the little ones. The same prompt that got "Kai climbed once more, reaching midway up" from the old writer now gets a scene. About 3 cents a story.
+  • PICTURES IN ABOUT 8 SECONDS (GPT Image 2.6 Flare, medium) instead of 40 to 60, and about 15% cheaper. Every art style and every character held up in the side by side lab. A 9 page book now costs about 55 cents (was 64).
+  • THE BOOK OPENS SOONER. The app no longer waits for the whole story before it starts drawing. The real cover starts a few seconds in, while the story is still being written, and the first pages follow as their words arrive. The throwaway draft cover is gone: the real cover is the anchor, so page 1 matches it exactly and each book is one picture cheaper. (The head start needs the new Worker. With the old Worker everything still works, it just starts drawing when the writing ends.)
+  • THE QUIZ IS WRITTEN WHILE YOU READ. It used to ride along in the story reply and hold the book shut for several seconds. Quiz Me now appears on the last page as soon as it is ready.
+  • STORIES ARE LAID OUT LIKE A BOOK. The writer uses short paragraphs and starts a new one when someone new speaks, and the reader shows them that way (the text size still fits itself to the page).
+  • SIDE CHARACTERS STOP CHANGING FACES. The storyteller now describes recurring side characters once (the dads, the shopkeeper, the dragon) and every picture they appear in gets that same description. Named characters keep their usual outfit unless the story changes it.
+  • NIGHT READING. A moon button beside the back arrow dims and warms the whole book for a dark bedroom. It remembers your choice on each device.
+  • PAGE TURN: a page dragged almost all the way over now settles quickly instead of taking the full 600ms. Flicks and arrow keys are exactly as before. Nothing else about the turn changed.
+  • Helper jobs (picture briefs, quizzes, summaries, genre fixer, character builder) run on GPT-6 Luna: faster, and a fraction of a cent. Photo analysis for characters runs on Sol. Coloring pages and character thumbnails run on Flare low.
+  • Housekeeping: the Classic picture engine switch is gone (its model was shut down on Oct 23), along with an unused cost estimate that read the wrong price table. Every model name and price now lives in one block at the top of js/api.js, so the next retirement is a one line change. Settings shows the models in use. Cloud saves are queued so a new book's pictures upload once, not two or three times.
+  • The loading estimate was reset and will re-learn the new, shorter wait over the next few books.
+  • WORKER (REV v1.4.0, optional): the OpenAI proxy now passes replies through as they arrive instead of waiting for the whole thing. Deploying it is what lets the cover start early. Nothing breaks if it is not deployed yet.
+  • SHIPPING: GitHub now cuts a Release for every version automatically, there is a staging copy of the app at /next/ for testing before a release goes live, and the Worker can deploy from GitHub once a Cloudflare token is saved as a repo secret.
+
+--------------------------
 v1.3.2 - 2026-08-02 - A loading screen worth watching; cheaper, better coloring pages
   • THE LOADING SCREEN NOW KNOWS YOUR STORY. While you wait, the messages come from the book being made: "Waking up Kai and Nozomi…", "Saddling the horses…" for a western, "Tipping out the box of bricks…" for a Lego book — built from the characters, genre and art style you picked, with zero extra AI calls.
   • AN HONEST PROGRESS ARC: a gold magic circle draws itself around the glowing book, with a % that tracks REAL milestones (story written → anchor drawn → each opening picture finished) eased along the measured clock — so 100% happens exactly when the book opens. Late-stage messages ("Binding the book…") can no longer appear two minutes early.

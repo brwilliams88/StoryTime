@@ -239,7 +239,12 @@ window.PageCurl = (function () {
 
   function finish(commit) {
     animating = true;
-    const from = g.prog || 0, to = commit ? 1 : 0, dur = 600, t0 = performance.now();   // finishNow() still lets rapid turns chain
+    // Settle time scales with the distance LEFT (v1.4.0): a page dragged
+    // almost all the way over no longer takes the full 600ms to finish.
+    // A turn from flat (arrow keys, a quick flick) is unchanged: 600 * 1^0.6.
+    const from = g.prog || 0, to = commit ? 1 : 0;
+    const dur = Math.max(240, 600 * Math.pow(Math.abs(to - from), 0.6));
+    const t0 = performance.now();   // finishNow() still lets rapid turns chain
 
     const dest = g.destIndex, orig = g.origIndex;
     const ease = (t) => 1 - Math.pow(1 - t, 3);

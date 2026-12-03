@@ -120,8 +120,8 @@ createApp({
   data() {
     return {
       appName: 'StoryTime',
-      version: 'v1.3.2',
-      buildDate: '2026-08-02',   // ALWAYS set from `date +%F` on this machine at commit time
+      version: 'v1.4.0',
+      buildDate: '2026-12-02',   // ALWAYS set from `date +%F` on this machine at commit time
 
       showSplash: true,
 
@@ -281,10 +281,10 @@ createApp({
       quizFixRunning: false,
       quizFixMsg: '',
 
-      // ---- Picture engine (v1.3.0) ----
-      // 'v2' = gpt-image-2 + 256px cover anchor (the Consistency Engine).
-      // 'v1' = classic gpt-image-1, no anchor — kept as a Developer fallback.
-      imageEngine: localStorage.getItem('storytime_image_engine') || 'v2',
+      // ---- Models (v1.4.0): friendly names for Settings, from js/api.js ----
+      modelLabels: MODEL_LABELS,
+      // ---- Night reading (v1.4.0): a dim, warm veil over the book for dark rooms ----
+      nightReading: (() => { try { return localStorage.getItem('storytime_night_reading') === '1'; } catch (e) { return false; } })(),
 
       // ---- Export & Print (v1.2.0) ----
       // exportSheet: null | { stage:'pick'|'preview', format, busy, progressText,
@@ -483,23 +483,6 @@ createApp({
         (c.tagline || '').toLowerCase().includes(q) ||
         (c.user_description || '').toLowerCase().includes(q)
       );
-    },
-    estimatedStoryCostNumber() {
-      // Reflect image gen mode in estimate
-      const fd = this.formData;
-      const lengthInfo = LENGTH_PRESETS[fd.length] || LENGTH_PRESETS.regular;
-      let imageCount = 1 + lengthInfo.total_pages;
-      if (this.imageGenMode === 'first-two') imageCount = 2;
-      else if (this.imageGenMode === 'skip') imageCount = 0;
-      const q = this.nextStoryQuality || 'medium';
-      const perImage = (PRICING.image['1024x1024'][q] || PRICING.image['1024x1024'].medium);
-      const imageCost = imageCount * perImage;
-      const textCost = 0.030;
-      const enrichmentCost = imageCount * 0.0003;
-      return textCost + imageCost + enrichmentCost;
-    },
-    estimatedStoryCostFormatted() {
-      return formatCostFriendly(this.estimatedStoryCostNumber);
     },
     // Gold progress arc (v1.3.2): dashoffset for the r=90 circle in index.html
     loaderRingOffset() {
@@ -835,9 +818,12 @@ createApp({
     // v1.3.0 one-time: the picture engine changed speed classes (image-2 is
     // ~3× slower per image) — clear image-1-era timing samples so the
     // "~Xs" loading estimate re-learns instead of wildly under-promising.
-    if (localStorage.getItem('storytime_gen_timings_engine') !== 'v2') {
+    // v1.4.0: again — pictures now draw in ~8s and while the story is still
+    // being written, so v1.3-era samples (~100s) would over-promise the wait.
+    if (localStorage.getItem('storytime_gen_timings_engine') !== 'v3') {
       clearGenTimings();
-      localStorage.setItem('storytime_gen_timings_engine', 'v2');
+      localStorage.setItem('storytime_gen_timings_engine', 'v3');
+      try { localStorage.removeItem('storytime_image_engine'); } catch (e) {}
     }
     setTimeout(() => this.dismissSplash(), 1500);
 
@@ -1060,23 +1046,27 @@ createApp({
       const l = this.lengths.find(x => x.value === key);
       return l ? l.label : (key || '');
     },
-    toggleImageEngine() {
-      this.imageEngine = this.imageEngine === 'v2' ? 'v1' : 'v2';
-      localStorage.setItem('storytime_image_engine', this.imageEngine);
-      // the two engines have very different speeds — old samples would
-      // poison the "~Xs" estimate, so start the calibrator fresh
-      clearGenTimings();
-      this.genTimingVersion++;
+    // Night reading: dim + warm the whole book (a veil above everything, so
+    // page turns and the cover dim with it). Remembered on this device.
+    toggleNightReading() {
+      this.nightReading = !this.nightReading;
+      try { localStorage.setItem('storytime_night_reading', this.nightReading ? '1' : '0'); } catch (e) {}
+      this.pokeReaderUi();
     },
-    _imageModel() { return this.imageEngine === 'v1' ? 'gpt-image-1' : 'gpt-image-2'; },
 
-    // The story's 256px anchor image (v1.3.1). Sources, in order:
-    //   1. the session's draft anchor (made by _makeDraftAnchor during
-    //      generation — lets the cover and ALL pages anchor in parallel)
-    //   2. the finished cover — local cache first, then R2 via a signed
-    //      URL (so "redraw this page" stays anchored on OTHER devices and
-    //      after a cache clear, instead of silently degrading)
-    // Cached per story so we build it once, not per page.
+    // Story text → paragraphs (the storyteller separates them with blank
+    // lines; a new speaker starts a new paragraph).
+    storyParas(text) {
+      const out = String(text || '').split(/\n+/).map(t => t.trim()).filter(Boolean);
+      return out.length ? out : [''];
+    },
+
+    // The story's 256px anchor image: a small copy of the finished COVER.
+    // Since v1.4.0 the real cover is drawn first (~8s) and every page copies
+    // style + characters from it — no throwaway draft any more. Local cache
+    // first, then R2 via a signed URL (so "redraw this page" stays anchored
+    // on OTHER devices and after a cache clear, instead of silently
+    // degrading). Cached per story so we build it once, not per page.
     async _storyAnchorBlob(storyData) {
       if (!this._anchorBlobs) this._anchorBlobs = {};
       if (this._anchorBlobs[storyData.id]) return this._anchorBlobs[storyData.id];
@@ -1105,33 +1095,9 @@ createApp({
       }
     },
 
-    // A cheap LOW-quality draft of the cover (~21s, $0.006), downscaled to
-    // 256px, becomes the story's anchor for the whole generation session.
-    // It is never shown, never uploaded, never in the gallery — it exists
-    // only so the real cover and every page can anchor IN PARALLEL. If it
-    // fails, generation proceeds and pages anchor to the cover once ready.
-    async _makeDraftAnchor(storyData) {
-      try {
-        const chars = this.selectedCharsForPrompt(storyData.selected_characters || []);
-        const anyFallback = chars.some(c => c.use_fallback);
-        const prompt = buildImagePrompt(storyData.style_anchor, storyData.cover.image_prompt, chars, anyFallback, '', { isCover: true });
-        const draft = await generateImage(prompt, this.password, { quality: 'low', size: '1024x1024', model: 'gpt-image-2' });
-        this.currentImagesCost += draft.cost;
-        this.currentStoryCost = this.currentTextCost + this.currentImagesCost;
-        storyData.images_cost = this.currentImagesCost;
-        storyData.cost = this.currentStoryCost;
-        recordSpend('pictures', draft.cost);
-        const blob = base64ToBlob(draft.b64, 'image/png');
-        if (!this._anchorBlobs) this._anchorBlobs = {};
-        this._anchorBlobs[storyData.id] = await downscaleToThumb(blob, 256, 0.8);
-      } catch (e) {
-        console.warn('Draft anchor failed — pages will anchor to the cover instead:', e);
-      }
-    },
-
     // One-off repair: books created before v1.1.3 with genre "surprise-me" never
     // recorded what the storyteller actually picked. The genre is obvious from
-    // the story text, so classify each with a cheap gpt-4o-mini call and save it.
+    // the story text, so classify each with a cheap helper-model call and save it.
     async classifySurpriseGenres() {
       if (this.classifyRunning) return;
       const targets = (this.libraryBooks || []).filter(
@@ -1169,7 +1135,7 @@ createApp({
     },
 
     // One-off repair: books created before quizzes existed have no Quiz Me
-    // on the toolbox page. Write one for each (gpt-4o-mini, ~½¢/book) and
+    // on the toolbox page. Write one for each (helper model, a fraction of a cent per book) and
     // save it to the cloud so every device gets it.
     async retrofitQuizzes() {
       if (this.quizFixRunning) return;
@@ -1540,12 +1506,14 @@ createApp({
     // Between milestones we ease along the calibrated clock but never
     // reach the next checkpoint — the real event SNAPS us forward. So the
     // arc is honest: 100% happens exactly when the book opens.
-    _progressBegin(totalSecs, hasAnchor, imageCount) {
-      const F = [0, hasAnchor ? 0.30 : 0.36];             // → story text done
-      if (hasAnchor) F.push(0.42);                         // → draft anchor done
-      const start = F[F.length - 1];
-      for (let i = 1; i <= imageCount; i++) F.push(start + (0.99 - start) * (i / imageCount));
-      this._genProgress = { F, k: 0, segT0: Date.now(), totalMs: Math.max(20, totalSecs || 0) * 1000 };
+    // Milestones: the story finishing + each first-wave picture finishing.
+    // Since v1.4.0 they land in any order (pictures draw while the story is
+    // still being written), so every milestone is an equal step.
+    _progressBegin(totalSecs, imageCount) {
+      const N = (imageCount || 0) + 1;
+      const F = [0];
+      for (let i = 1; i <= N; i++) F.push(0.99 * (i / N));
+      this._genProgress = { F, k: 0, t0: Date.now(), segT0: Date.now(), totalMs: Math.max(20, totalSecs || 0) * 1000 };
       this.loadingPct = 0;
     },
     _progressMilestone() {
@@ -1561,12 +1529,15 @@ createApp({
       const g = this._genProgress;
       if (!g) return null;
       if (g.k >= g.F.length - 1) return 100;
-      const floor = g.F[g.k], ceil = g.F[g.k + 1];
-      const segMs = Math.max(1500, (ceil - floor) * g.totalMs);
-      const u = (Date.now() - g.segT0) / segMs;
-      // near-linear while on schedule, then asymptote below the ceiling
-      const eased = u < 1 ? u * (1 - 0.18 * u) : 0.82 + 0.16 * (1 - Math.exp(-(u - 1) * 1.2));
-      const pct = (floor + (ceil - floor) * Math.min(0.985, eased)) * 100;
+      // The arc follows the measured CLOCK (v1.4.0): near-linear to ~88% at
+      // the expected finish, then creeping toward 97% if the book runs late.
+      // Milestones (story written, each picture drawn) can only pull it
+      // FORWARD. The old segment-by-segment arc sat still for most of the
+      // wait now that the first milestone lands late (the story is the slow
+      // part, and pictures finish in a burst around it).
+      const u = (Date.now() - g.t0) / g.totalMs;
+      const clock = u < 1 ? 0.88 * u : 0.88 + 0.09 * (1 - Math.exp(-(u - 1) * 1.5));
+      const pct = Math.max(g.F[g.k], clock) * 100;
       return Math.max(this.loadingPct || 0, Math.min(99, pct));   // monotonic
     },
 
@@ -1946,10 +1917,9 @@ createApp({
       const genT0 = Date.now();
       const measuredSecs = measuredGenSeconds(genLen);
       const genMode = this.imageGenMode || 'all';
-      const genIsV2 = this._imageModel() === 'gpt-image-2' && genMode !== 'skip';
       // first-wave image count = cover + pages drawn before the book opens
-      const genWave = genMode === 'skip' ? 0 : (genMode === 'first-two' ? 2 : (genIsV2 ? 5 : 2));
-      this._progressBegin(measuredSecs || fallbackGenSeconds(genLen), genIsV2, genWave);
+      const genWave = genMode === 'skip' ? 0 : (genMode === 'first-two' ? 2 : 5);
+      this._progressBegin(measuredSecs || fallbackGenSeconds(genLen), genWave);
       this.loadingProgress = '';
       this.loadingGameOn = true;                          // enable the catch-the-stars game
       this.$nextTick(() => this.startLoadingFx());
@@ -1977,11 +1947,123 @@ createApp({
       });
 
       try {
+        // ------------------------------------------------------------
+        // v1.4.0 flow — draw WHILE the story is being written.
+        //   1. The story streams in. As soon as its style + cover scene
+        //      arrive (a few seconds in) the REAL cover starts drawing.
+        //   2. The finished cover becomes the 256px anchor; the first pages
+        //      draw from it as their text arrives, up to 4 at a time.
+        //   3. The book opens when the story is fully written AND the cover
+        //      + first pages are drawn — usually the same moment.
+        //   4. Remaining pages, the quiz and the gallery index follow in
+        //      the background while you read.
         // Story text always uses REAL character names. Recent titles ride
         // along so the new title doesn't echo the library (v1.3.1).
+        // ------------------------------------------------------------
         const recentTitles = (this.libraryBooks || []).slice(0, 10).map(b => b.title).filter(Boolean);
-        const textResult = await generateStory(this.formData, selected, this.password, recentTitles);
+        const mode = genMode;
+        const storyId = 'story_' + Date.now();
+        const WAVE = mode === 'first-two' ? 1 : 4;       // pages drawn before the book opens
+        let storyData = null;
+        let coverPromise = null, coverSettled = false, nextPage = 0;
+        const firstWave = [];
+        const trackImg = (p) => p.then((r) => { this._progressMilestone(); return r; });
+
+        const makePage = (p, i) => ({
+          page_number: p.page_number || (i + 1),
+          text: p.text || '',
+          image_prompt: p.image_prompt || '',
+          continuity: p.continuity || '',   // visual state carried into this scene
+          image_id: null,
+          image_status: 'pending',
+          image_cost: 0,
+          full_prompt: '',
+          enriched_prompt: '',
+        });
+        const cleanCast = (cast) => (Array.isArray(cast) ? cast : [])
+          .filter(c => c && c.name && c.look)
+          .map(c => ({ name: String(c.name).trim(), look: String(c.look).trim() }))
+          .slice(0, 6);
+
+        // Start any first-wave page whose text has arrived (needs the cover first)
+        const pump = () => {
+          if (!storyData || mode === 'skip' || !coverSettled) return;
+          while (nextPage < Math.min(WAVE, storyData.pages.length)) {
+            firstWave.push(trackImg(this.generateOneImage(nextPage, storyData)));
+            nextPage++;
+          }
+        };
+
+        const onPartial = (p) => {
+          if (!p) return;
+          if (!storyData && p.style_anchor && p.cover_image_prompt) {
+            storyData = {
+              id: storyId,
+              parent_story_id: null,
+              story_series_id: null,
+              title: p.title || '',
+              summary: p.summary || '',
+              created_by: (this.formData.createdBy || '').trim(),
+              quiz: null,                       // written in the background after the book opens
+              art_style: (this.formData.artStyle && this.formData.artStyle !== 'surprise-me')
+                ? this.formData.artStyle
+                : (p.chosen_art_style || 'surprise-me'),
+              style_anchor: p.style_anchor,
+              cast: cleanCast(p.cast),          // recurring side characters (v1.4.0)
+              cover: {
+                image_prompt: p.cover_image_prompt,
+                image_id: null,
+                image_status: 'pending',
+                image_cost: 0,
+                full_prompt: '',
+                enriched_prompt: '',
+              },
+              pages: [],
+              selected_characters: selected,
+              formData: JSON.parse(JSON.stringify(this.formData)),
+              character_ids: [...this.formData.selectedCharacterIds],
+              character_roles: { ...this.formData.characterRoles },
+              quality_used: this.nextStoryQuality,
+              text_cost: 0,
+              images_cost: 0,
+              cost: 0,
+              rating: 0,
+              createdAt: new Date().toISOString(),
+            };
+            this.currentTextCost = 0;
+            this.currentImagesCost = 0;
+            this.currentStoryCost = 0;
+            if (mode !== 'skip') {
+              coverPromise = trackImg(this.generateOneImage('cover', storyData))
+                .catch((e) => { console.warn('Cover failed:', e); })
+                .then(() => { coverSettled = true; pump(); });
+            }
+          }
+          if (storyData && Array.isArray(p.pages)) {
+            for (let i = storyData.pages.length; i < p.pages.length; i++) {
+              if (p.pages[i] && p.pages[i].text) storyData.pages.push(makePage(p.pages[i], i));
+            }
+            pump();
+          }
+        };
+
+        const textResult = await generateStory(this.formData, selected, this.password, recentTitles, onPartial);
+        const story = textResult.story;
+        if (!story || !Array.isArray(story.pages) || !story.pages.length) {
+          throw new Error('The story came back empty. Please try again.');
+        }
+        // Belt and braces: if nothing usable streamed (odd key order), build it all now.
+        onPartial(Object.assign({ style_anchor: 'consistent children\'s storybook illustration style', cover_image_prompt: story.title || 'the story\'s main characters together' }, story));
         this._progressMilestone();   // story text done
+
+        // The finished reply is the source of truth for the words.
+        storyData.title = story.title || storyData.title;
+        storyData.summary = story.summary || '';
+        story.pages.forEach((p, i) => {
+          if (!storyData.pages[i]) storyData.pages[i] = makePage(p, i);
+        });
+        storyData.pages.length = story.pages.length;
+        storyData.text_cost = textResult.cost;
 
         selected.forEach(c => touchCharacterLastUsed(c.id));
         this.characters = getStoredCharacters();
@@ -1991,55 +2073,7 @@ createApp({
           if (stored) syncPushCharacter(stored).catch(() => {});
         });
 
-        const storyId = 'story_' + Date.now();
-        const story = textResult.story;
-        const pages = story.pages.map((p) => ({
-          page_number: p.page_number,
-          text: p.text,
-          image_prompt: p.image_prompt,
-          continuity: p.continuity || '',   // visual state carried into this scene (v1.3.1 — was dropped here, silently disabling the feature)
-          image_id: null,
-          image_status: 'pending',
-          image_cost: 0,
-          full_prompt: '',
-          enriched_prompt: '',
-        }));
-
-        const storyData = {
-          id: storyId,
-          parent_story_id: null,
-          story_series_id: null,
-          title: story.title,
-          summary: story.summary || '',
-          created_by: (this.formData.createdBy || '').trim(),
-          quiz: story.quiz || null,
-          // The actual artwork style: the picked one, or what the AI chose for "surprise me"
-          art_style: (this.formData.artStyle && this.formData.artStyle !== 'surprise-me')
-            ? this.formData.artStyle
-            : (story.chosen_art_style || 'surprise-me'),
-          style_anchor: story.style_anchor || 'consistent children\'s storybook illustration style',
-          cover: {
-            image_prompt: story.cover_image_prompt,
-            image_id: null,
-            image_status: 'pending',
-            image_cost: 0,
-            full_prompt: '',
-            enriched_prompt: '',
-          },
-          pages,
-          selected_characters: selected,
-          formData: JSON.parse(JSON.stringify(this.formData)),
-          character_ids: [...this.formData.selectedCharacterIds],
-          character_roles: { ...this.formData.characterRoles },
-          quality_used: this.nextStoryQuality,
-          text_cost: textResult.cost,
-          images_cost: 0,
-          cost: textResult.cost,
-          rating: 0,
-          createdAt: new Date().toISOString(),
-        };
-
-        // "Surprise me" genre: record the genre the model ACTUALLY wrote (it now
+        // "Surprise me" genre: record the genre the model ACTUALLY wrote (it
         // reports chosen_genre), so the library and Story Breakdown show a real
         // genre instead of a permanent "Surprise me" bucket — same treatment
         // art_style already got.
@@ -2055,58 +2089,58 @@ createApp({
         this.lastRawResponse = textResult.rawResponse;
         this.lastTokens = textResult.tokens;
 
-        this.currentStory = storyData;
-        this.currentStoryRecord = storyData;
         this.currentTextCost = textResult.cost;
-        this.currentImagesCost = 0;
-        this.currentStoryCost = textResult.cost;
+        this.currentStoryCost = this.currentTextCost + this.currentImagesCost;
+        storyData.cost = this.currentStoryCost;
         recordSpend('text', textResult.cost);
-        setLastStorySpend(textResult.cost, 0);
-        this.currentPageIndex = 0;
-
-        const mode = this.imageGenMode || 'all';
+        setLastStorySpend(textResult.cost, this.currentImagesCost);
 
         if (mode === 'skip') {
           // No images — mark everything skipped and open the book right away
           storyData.cover.image_status = 'skipped';
           storyData.pages.forEach(p => { if (p.image_status === 'pending') p.image_status = 'skipped'; });
-          this.loading = false;
-          this.view = 'story';
-          window.scrollTo(0, 0);
-          this.persistStory(storyData);
         } else {
-          // v1.3.1 draft-anchor flow (New engine): a cheap LOW draft of the
-          // cover (~21s, $0.006) becomes the story's 256px anchor — then the
-          // REAL cover and the first pages all draw in parallel, every one
-          // anchored, and the book opens with a several-page reading buffer.
-          // Verified 3/3 in the offline lab (page 1 finally matches the
-          // cover; draft-anchored covers as good as unanchored ones).
-          // Classic engine keeps the original cover+page1 flow.
-          const isV2 = this._imageModel() === 'gpt-image-2';
-          if (isV2) { await this._makeDraftAnchor(storyData); this._progressMilestone(); }
-
-          // Each finished first-wave image snaps the progress arc forward
-          const trackImg = (p) => p.then((r) => { this._progressMilestone(); return r; });
-          const wave = mode === 'first-two' ? 1 : (isV2 ? 4 : 1);
-          const firstBatch = [trackImg(this.generateOneImage('cover', storyData))];
-          for (let i = 0; i < Math.min(wave, storyData.pages.length); i++) {
-            firstBatch.push(trackImg(this.generateOneImage(i, storyData)));
-          }
-          await Promise.all(firstBatch);
-          this._progressDone();
-
+          // Wait for the cover, then for the first pages (most are done by now)
+          if (coverPromise) await coverPromise;
+          pump();
+          await Promise.all(firstWave);
           // Record how long "ready to read" actually took, to calibrate the
           // estimate for next time (only the real image path is representative).
           recordGenTiming(genLen, Date.now() - genT0);
           setLastGenInfo(genLen, Date.now() - genT0);   // Settings "last book" readout
           this.lastGenInfo = getLastGenInfo();
           this.genTimingVersion++;
+        }
+        this._progressDone();
 
-          // Open the book now
-          this.loading = false;
-          this.view = 'story';
-          window.scrollTo(0, 0);
+        // Open the book now
+        this.currentStory = storyData;
+        this.currentStoryRecord = storyData;
+        this.currentPageIndex = 0;
+        this.loading = false;
+        this.view = 'story';
+        window.scrollTo(0, 0);
+        this.persistStory(storyData);
 
+        // The quiz is written in the BACKGROUND (nobody needs it until the
+        // last page). Quiz Me appears on the end page as soon as it lands.
+        generateQuizForStory(storyData, this.password).then((r) => {
+          if (r && r.cost) {
+            recordSpend('text', r.cost);
+            storyData.text_cost = (storyData.text_cost || 0) + r.cost;
+            storyData.cost = (storyData.cost || 0) + r.cost;
+            if (this.currentStory && this.currentStory.id === storyData.id) {
+              this.currentTextCost += r.cost;
+              this.currentStoryCost = this.currentTextCost + this.currentImagesCost;
+            }
+          }
+          if (!r || !r.quiz) return;
+          storyData.quiz = r.quiz;
+          if (this.currentStory && this.currentStory.id === storyData.id) this.currentStory.quiz = r.quiz;
+          this.persistStory(storyData);
+        }).catch(e => console.warn('Quiz (background) failed:', e));
+
+        if (mode !== 'skip') {
           // Draw the remaining pages in the BACKGROUND, several at a time,
           // so they stream in while you start reading.
           await this.generateRemainingImages(storyData, mode);
@@ -2206,8 +2240,13 @@ createApp({
       }
       this.refreshStorageSize();
       this.refreshImageStats();
-      // Cloud sync — fire-and-forget; local save already succeeded
-      syncPushStory(storyData).catch(e => console.warn('Cloud sync (story) failed:', e));
+      // Cloud sync — fire-and-forget; local save already succeeded. Pushes are
+      // queued one after another: a book is now saved several times in quick
+      // succession (book opens, quiz lands, last pages finish) and overlapping
+      // pushes would each upload the same not-yet-flagged pictures again.
+      this._syncChain = (this._syncChain || Promise.resolve())
+        .then(() => syncPushStory(storyData))
+        .catch(e => console.warn('Cloud sync (story) failed:', e));
     },
 
     // Draw the page images (the cover is drawn separately, before this).
@@ -2229,10 +2268,10 @@ createApp({
           .filter(i => storyData.pages[i].image_status === 'pending');
       }
 
-      // v2 pages are anchored and independent → 4 at a time keeps the
-      // generator ahead of a reader doing ~30-45s per spread. Classic
-      // keeps its original 3. 429s back off inside generateImage.
-      const CONCURRENCY = this._imageModel() === 'gpt-image-2' ? 4 : 3;
+      // Pages are anchored and independent → 4 at a time keeps the
+      // generator far ahead of a reader doing ~30-45s per spread.
+      // 429s back off inside generateImage.
+      const CONCURRENCY = 4;
       let cursor = 0;
       const worker = async () => {
         while (cursor < pageIndices.length) {
@@ -2302,8 +2341,17 @@ createApp({
       const allowedSnug = Math.max(1, Math.floor(0.2 * N));   // up to ~20% of pages may be snug
       const requiredComfort = N - allowedSnug;
 
+      // Mirror the page: one <p> per paragraph with the same gap as the CSS
+      // (.spread-text p + p), so dialogue-heavy pages measure true.
+      const paraCache = story.pages.map(pg => this.storyParas(pg.text));
       const pageHeight = (i, fs) => {
-        meas.textContent = (story.pages[i].text || '') || ' ';
+        meas.textContent = '';
+        paraCache[i].forEach((t, k) => {
+          const el = document.createElement('p');
+          el.textContent = t || ' ';
+          el.style.margin = k ? '0.55em 0 0' : '0';
+          meas.appendChild(el);
+        });
         let h = meas.offsetHeight;
         if (i === lastIdx) h += 3 * fs * LH;          // room for the "The End" flourish
         return h;
@@ -2369,7 +2417,8 @@ createApp({
       const slot = target === 'cover' ? storyData.cover : storyData.pages[target];
       slot.image_status = 'loading';
 
-      const quality = storyData.quality_used || 'medium';
+      const quality = storyData.quality_used || MODELS.image.quality;
+      const cast = storyData.cast || [];
       const charsForPrompt = this.selectedCharsForPrompt(storyData.selected_characters || []);
       const pageText = target === 'cover' ? '' : slot.text;
 
@@ -2403,7 +2452,8 @@ createApp({
             charsForPrompt,
             this.password,
             storySoFar,
-            prevEnriched
+            prevEnriched,
+            cast
           );
           enrichedScene = enrich.enriched;
           slot.enriched_prompt = enrichedScene;
@@ -2424,18 +2474,18 @@ createApp({
       // visual facts (the sword she picked up stays with her).
       const continuity = target === 'cover' ? '' : ((storyData.pages[target] || {}).continuity || '');
 
-      // v1.3.1: the anchor decision comes BEFORE the prompt is built, so the
-      // prompt can carry the reference contract + anti-bleed rules when (and
-      // only when) a reference image actually rides along. Every image —
-      // including the cover — anchors to the story's draft anchor if one
-      // exists, else to the finished cover, else generates unanchored.
-      const model = this._imageModel();
-      const anchorBlob = model === 'gpt-image-2' ? await this._storyAnchorBlob(storyData) : null;
+      // The anchor decision comes BEFORE the prompt is built, so the prompt
+      // can carry the reference contract + anti-bleed rules when (and only
+      // when) a reference image actually rides along. Pages anchor to the
+      // finished cover; the cover itself is drawn fresh (it IS the anchor).
+      const model = MODELS.image.id;
+      const anchorBlob = target === 'cover' ? null : await this._storyAnchorBlob(storyData);
 
       const fullPrompt = buildImagePrompt(storyData.style_anchor, enrichedScene, charsForPrompt, anyFallback, continuity, {
         pageText,
         anchored: !!anchorBlob,
         isCover: target === 'cover',
+        cast,
       });
       slot.full_prompt = fullPrompt;
 
@@ -2463,6 +2513,8 @@ createApp({
         slot.image_id = imageId;
         slot.image_status = 'ready';
         slot.image_cost = result.cost;
+        // a (re)drawn cover is a new anchor — drop any cached copy of the old one
+        if (target === 'cover' && this._anchorBlobs) delete this._anchorBlobs[storyData.id];
 
         this.currentImagesCost += result.cost;
         this.currentStoryCost = this.currentTextCost + this.currentImagesCost;
@@ -2528,6 +2580,7 @@ createApp({
         this.copyrightModal = {
           problematicChars: candidates,
           target,
+          storyData,     // the book being drawn (it may not be the open one yet)
           _resolve: resolve,
         };
       });
@@ -2536,14 +2589,15 @@ createApp({
     async confirmCopyrightFallback() {
       if (!this.copyrightModal) return;
       const { problematicChars, target, _resolve } = this.copyrightModal;
+      const modalStory = this.copyrightModal.storyData || this.currentStory;
       problematicChars.forEach(c => {
         this.useFallbackChars[c.id] = true;
         setCharacterAlwaysUseFallback(c.id, true);
       });
       this.characters = getStoredCharacters();
       this.copyrightModal = null;
-      await this.generateOneImage(target, this.currentStory);
-      this.persistStory(this.currentStory);
+      await this.generateOneImage(target, modalStory);
+      if (this.currentStory && this.currentStory.id === modalStory.id) this.persistStory(modalStory);
       if (_resolve) _resolve();
     },
 
@@ -3478,7 +3532,7 @@ createApp({
 
     // ---- Coloring Page (v1.2.4) ---------------------------------------
     // Grid → tap a picture. Already made (✓): opens instantly from R2/cache.
-    // New: confirm, then gpt-image-1 redraws the real picture as line art.
+    // New: confirm, then the picture model redraws the real picture as line art.
     async selectColoringPage(entry) {
       if (!this.exportSheet) return;
       if (entry.made) {
